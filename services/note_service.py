@@ -40,7 +40,7 @@ class NoteService:
             conn.close()
 
     def list_folders(self, user_id: int) -> List[NoteFolder]:
-        """Lista todas as pastas e subpastas do usuário em ordem alfabética."""
+        """Lista todas as pastas e subpastas do usuário em ordem alfabética determinística."""
         conn = get_connection(self.db_path)
         try:
             cursor = conn.cursor()
@@ -48,7 +48,7 @@ class NoteService:
                 """
                 SELECT * FROM note_folders
                 WHERE user_id = ?
-                ORDER BY name_normalized ASC, name ASC
+                ORDER BY name_normalized ASC, name ASC, id ASC
                 """,
                 (user_id,),
             )
@@ -167,12 +167,15 @@ class NoteService:
             raise RuntimeError("Falha ao atualizar pasta.")
         return updated
 
-    def get_descendant_folder_ids(self, user_id: int, folder_id: int) -> Set[int]:
-        """Retorna o conjunto de IDs de todas as subpastas descendentes de uma pasta."""
-        all_folders = self.list_folders(user_id)
+    @staticmethod
+    def _collect_descendant_ids(
+        folders: List[NoteFolder], folder_id: int
+    ) -> Set[int]:
+        """Calcula todos os IDs descendentes de uma pasta a partir da lista já carregada."""
         children_map: Dict[Optional[int], List[int]] = {}
-        for f in all_folders:
-            children_map.setdefault(f.parent_id, []).append(f.id)
+        for f in folders:
+            if f.id is not None:
+                children_map.setdefault(f.parent_id, []).append(f.id)
 
         descendants: Set[int] = set()
         stack = list(children_map.get(folder_id, []))
@@ -183,39 +186,92 @@ class NoteService:
                 stack.extend(children_map.get(cid, []))
         return descendants
 
-    def move_folder(
+    @staticmethod
+    def _build_path_map_from_folders(folders: List[NoteFolder]) -> Dict[int, str]:
+        """Constrói o mapa {folder_id: 'Pasta / Subpasta'} estritamente pelos IDs."""
+        by_id: Dict[int, NoteFolder] = {f.id: f for f in folders if f.id is not None}
+        path_map: Dict[int, str] = {}
+
+        for fid in by_id:
+            parts: List[str] = []
+            curr_id: Optional[int] = fid
+            visited: Set[int] = set()
+            while curr_id is not None and curr_id in by_id and curr_id not in visited:
+                visited.add(curr_id)
+                f_obj = by_id[curr_id]
+                parts.append(f_obj.name)
+                curr_id = f_obj.parent_id
+            parts.reverse()
+            path_map[fid] = " / ".join(parts)
+
+        return path_map
+
+    def get_descendant_folder_ids(self, user_id: int, folder_id: int) -> Set[int]:
+        """Retorna o conjunto de IDs de todas as subpastas descendentes de uma pasta."""
+        all_folders = self.list_folders(user_id)
+        return self._collect_descendant_ids(all_folders, folder_id)
+
+    def update_folder(
         self,
         user_id: int,
         folder_id: int,
+        new_name: str,
         new_parent_id: Optional[int],
     ) -> NoteFolder:
-        """Move uma pasta para outra pasta pai (ou para a raiz se new_parent_id=None)."""
-        folder = self.get_folder(user_id, folder_id)
-        if not folder:
-            raise ValueError("Pasta não encontrada.")
+        """
+        Atualiza nome e/ou localização (pasta pai) de uma pasta em uma única transação atômica.
+        - Identifica origem e destino estritamente por ID (folder_id / new_parent_id).
+        - Permite mover uma pasta para dentro de outra pasta que possua o mesmo nome
+          (ex.: 'Fiscal' -> dentro de 'Clientes / Fiscal'), preservando ambas como pastas distintas.
+        - Nunca transfere ou altera notas vinculadas (notes.folder_id permanece intacto) nem
+          desmonta subpastas filhas da pasta movida.
+        """
+        clean_name = (new_name or "").strip()
+        if not clean_name:
+            raise ValueError("O nome da pasta não pode estar vazio.")
 
         if new_parent_id == folder_id:
             raise ValueError("Uma pasta não pode ser movida para dentro de si mesma.")
 
-        if new_parent_id is not None:
-            target_parent = self.get_folder(user_id, new_parent_id)
-            if not target_parent:
-                raise ValueError("Pasta de destino não encontrada.")
-
-            descendants = self.get_descendant_folder_ids(user_id, folder_id)
-            if new_parent_id in descendants:
-                raise ValueError("Não é possível mover uma pasta para dentro de uma de suas subpastas.")
-
+        norm_name = normalize_text(clean_name)
         now = get_current_timestamp()
+
         with get_db(self.db_path) as conn:
             cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT * FROM note_folders
+                WHERE user_id = ?
+                ORDER BY name_normalized ASC, name ASC, id ASC
+                """,
+                (user_id,),
+            )
+            all_folders = [NoteFolder.from_row(r) for r in cursor.fetchall()]
+            by_id: Dict[int, NoteFolder] = {f.id: f for f in all_folders if f.id is not None}
+
+            folder = by_id.get(folder_id)
+            if not folder:
+                raise ValueError("Pasta não encontrada.")
+
+            if new_parent_id is not None:
+                if new_parent_id not in by_id:
+                    raise ValueError("Pasta de destino não encontrada.")
+
+                descendants = self._collect_descendant_ids(all_folders, folder_id)
+                if new_parent_id in descendants:
+                    raise ValueError(
+                        "Não é possível mover uma pasta para dentro de uma de suas subpastas."
+                    )
+
+            # Verifica duplicidade de irmãs APENAS no nível do destino final (mesmo parent_id),
+            # jamais confundindo com o nome da própria pasta pai de destino.
             if new_parent_id is None:
                 cursor.execute(
                     """
                     SELECT id FROM note_folders
                     WHERE user_id = ? AND parent_id IS NULL AND name_normalized = ? AND id != ?
                     """,
-                    (user_id, folder.name_normalized, folder_id),
+                    (user_id, norm_name, folder_id),
                 )
             else:
                 cursor.execute(
@@ -223,21 +279,49 @@ class NoteService:
                     SELECT id FROM note_folders
                     WHERE user_id = ? AND parent_id = ? AND name_normalized = ? AND id != ?
                     """,
-                    (user_id, new_parent_id, folder.name_normalized, folder_id),
+                    (user_id, new_parent_id, norm_name, folder_id),
                 )
+
             if cursor.fetchone():
-                raise ValueError(f"Já existe uma pasta com o nome '{folder.name}' no destino.")
+                if new_parent_id is None:
+                    raise ValueError(f"Já existe uma pasta chamada '{clean_name}' na Raiz.")
+                path_map = self._build_path_map_from_folders(all_folders)
+                dest_path = path_map.get(new_parent_id, "")
+                raise ValueError(f"Já existe uma pasta chamada '{clean_name}' em '{dest_path}'.")
 
             cursor.execute(
                 """
                 UPDATE note_folders
-                SET parent_id = ?, updated_at = ?
+                SET name = ?, name_normalized = ?, parent_id = ?, updated_at = ?
                 WHERE id = ? AND user_id = ?
                 """,
-                (new_parent_id, now, folder_id, user_id),
+                (clean_name, norm_name, new_parent_id, now, folder_id, user_id),
             )
 
-        return self.get_folder(user_id, folder_id)
+        updated = self.get_folder(user_id, folder_id)
+        if not updated:
+            raise RuntimeError("Falha ao atualizar pasta.")
+        return updated
+
+    def move_folder(
+        self,
+        user_id: int,
+        folder_id: int,
+        new_parent_id: Optional[int],
+    ) -> NoteFolder:
+        """
+        Move uma pasta para outra pasta pai (ou para a raiz se new_parent_id=None),
+        preservando integralmente suas notas e subpastas vinculadas pelo ID da pasta.
+        """
+        folder = self.get_folder(user_id, folder_id)
+        if not folder:
+            raise ValueError("Pasta não encontrada.")
+        return self.update_folder(
+            user_id=user_id,
+            folder_id=folder_id,
+            new_name=folder.name,
+            new_parent_id=new_parent_id,
+        )
 
     def delete_folder(self, user_id: int, folder_id: int) -> bool:
         """
@@ -256,22 +340,7 @@ class NoteService:
         Retorna um dicionário {folder_id: 'Pasta / Subpasta'} para todas as pastas do usuário.
         """
         folders = self.list_folders(user_id)
-        by_id: Dict[int, NoteFolder] = {f.id: f for f in folders if f.id is not None}
-        path_map: Dict[int, str] = {}
-
-        for fid in by_id:
-            parts = []
-            curr_id: Optional[int] = fid
-            visited = set()
-            while curr_id is not None and curr_id in by_id and curr_id not in visited:
-                visited.add(curr_id)
-                f_obj = by_id[curr_id]
-                parts.append(f_obj.name)
-                curr_id = f_obj.parent_id
-            parts.reverse()
-            path_map[fid] = " / ".join(parts)
-
-        return path_map
+        return self._build_path_map_from_folders(folders)
 
     def get_folder_tree_options(
         self,
@@ -279,14 +348,22 @@ class NoteService:
         exclude_folder_id: Optional[int] = None,
     ) -> List[Tuple[Optional[int], str]]:
         """
-        Retorna opções hierárquicas de pastas no formato [(None, '📁 Sem pasta (Raiz)'), (id, '📁 ...'), ...].
-        Ideal para seletores de pasta na interface.
+        Retorna opções hierárquicas de pastas no formato [(None, '📁 Sem pasta (Raiz)'), (id, label), ...].
+        Cada opção possui um rótulo garantidamente único que identifica claramente a localização
+        hierárquica da pasta, diferenciando pastas com o mesmo nome em diferentes níveis ou ramos.
         """
         folders = self.list_folders(user_id)
         excluded_ids: Set[int] = set()
         if exclude_folder_id is not None:
             excluded_ids.add(exclude_folder_id)
-            excluded_ids.update(self.get_descendant_folder_ids(user_id, exclude_folder_id))
+            excluded_ids.update(self._collect_descendant_ids(folders, exclude_folder_id))
+
+        path_map = self._build_path_map_from_folders(folders)
+
+        name_counts: Dict[str, int] = {}
+        for f in folders:
+            key = f.name_normalized or normalize_text(f.name)
+            name_counts[key] = name_counts.get(key, 0) + 1
 
         children_map: Dict[Optional[int], List[NoteFolder]] = {}
         for f in folders:
@@ -295,14 +372,24 @@ class NoteService:
             children_map.setdefault(f.parent_id, []).append(f)
 
         options: List[Tuple[Optional[int], str]] = [(None, "📁 Sem pasta (Raiz)")]
+        seen_labels: Set[str] = {options[0][1]}
 
         def _traverse(parent_id: Optional[int], depth: int):
             for child in children_map.get(parent_id, []):
+                norm_key = child.name_normalized or normalize_text(child.name)
+                has_homonym = name_counts.get(norm_key, 0) > 1
+                full_path = path_map.get(child.id, child.name)
+
                 if depth == 0:
-                    label = f"📁 {child.name}"
+                    label = f"📁 {child.name} (Raiz)" if has_homonym else f"📁 {child.name}"
                 else:
                     indent = "   " * depth
-                    label = f"{indent}↳ 📂 {child.name}"
+                    label = f"{indent}↳ 📂 {full_path}"
+
+                if label in seen_labels:
+                    label = f"{label} [#{child.id}]"
+                seen_labels.add(label)
+
                 options.append((child.id, label))
                 _traverse(child.id, depth + 1)
 

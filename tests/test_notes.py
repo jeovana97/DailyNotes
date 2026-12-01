@@ -182,6 +182,260 @@ class TestNotesAndFolders(unittest.TestCase):
         self.assertIn("GROUP BY id, nome", formatted_sql)
         self.assertIn("ORDER BY nome ASC;", formatted_sql)
 
+    def test_move_folder_into_same_name_folder_preserves_hierarchy_and_notes(self):
+        # Cria duas pastas de mesmo nome ('Fiscal') em locais distintos, ambas com subpastas e notas
+        f_root_fiscal = self.note_service.create_folder(self.user.id, "Fiscal")
+        f_nfe = self.note_service.create_folder(
+            self.user.id, "NFe", parent_id=f_root_fiscal.id
+        )
+        note_a = self.note_service.save_note(
+            self.user.id, title="Nota Fiscal Raiz", content="Conteúdo A", folder_id=f_root_fiscal.id
+        )
+        note_a1 = self.note_service.save_note(
+            self.user.id, title="Nota NFe", content="Conteúdo A1", folder_id=f_nfe.id
+        )
+
+        f_clientes = self.note_service.create_folder(self.user.id, "Clientes")
+        f_cli_fiscal = self.note_service.create_folder(
+            self.user.id, "Fiscal", parent_id=f_clientes.id
+        )
+        f_cte = self.note_service.create_folder(
+            self.user.id, "CTe", parent_id=f_cli_fiscal.id
+        )
+        note_b = self.note_service.save_note(
+            self.user.id, title="Nota Fiscal Cliente", content="Conteúdo B", folder_id=f_cli_fiscal.id
+        )
+        note_b1 = self.note_service.save_note(
+            self.user.id, title="Nota CTe", content="Conteúdo B1", folder_id=f_cte.id
+        )
+
+        # Move 'Fiscal' (Raiz) para dentro de 'Clientes / Fiscal' (mesmo nome)
+        moved = self.note_service.move_folder(
+            self.user.id, f_root_fiscal.id, new_parent_id=f_cli_fiscal.id
+        )
+        self.assertEqual(moved.id, f_root_fiscal.id)
+        self.assertEqual(moved.parent_id, f_cli_fiscal.id)
+
+        # A hierarquia completa deve ser preservada com ambas as pastas distintas por ID
+        path_map = self.note_service.get_folder_path_map(self.user.id)
+        self.assertEqual(path_map[f_cli_fiscal.id], "Clientes / Fiscal")
+        self.assertEqual(path_map[f_root_fiscal.id], "Clientes / Fiscal / Fiscal")
+        self.assertEqual(path_map[f_nfe.id], "Clientes / Fiscal / Fiscal / NFe")
+        self.assertEqual(path_map[f_cte.id], "Clientes / Fiscal / CTe")
+
+        # Nenhuma nota deve ter sido transferida entre as pastas de mesmo nome
+        self.assertEqual(self.note_service.get_note(self.user.id, note_a.id).folder_id, f_root_fiscal.id)
+        self.assertEqual(self.note_service.get_note(self.user.id, note_a1.id).folder_id, f_nfe.id)
+        self.assertEqual(self.note_service.get_note(self.user.id, note_b.id).folder_id, f_cli_fiscal.id)
+        self.assertEqual(self.note_service.get_note(self.user.id, note_b1.id).folder_id, f_cte.id)
+
+        notes_in_parent_fiscal = self.note_service.list_notes(
+            self.user.id, folder_id=f_cli_fiscal.id, all_notes=False
+        )
+        notes_in_child_fiscal = self.note_service.list_notes(
+            self.user.id, folder_id=f_root_fiscal.id, all_notes=False
+        )
+        self.assertEqual([n.id for n in notes_in_parent_fiscal], [note_b.id])
+        self.assertEqual([n.id for n in notes_in_child_fiscal], [note_a.id])
+
+        # Impede ciclo mesmo quando pai e filho possuem o mesmo nome
+        with self.assertRaises(ValueError):
+            self.note_service.move_folder(
+                self.user.id, f_cli_fiscal.id, new_parent_id=f_root_fiscal.id
+            )
+
+        # Impede criar duas irmãs com o mesmo nome sob o mesmo pai (sem mesclar notas)
+        f_forn = self.note_service.create_folder(self.user.id, "Fornecedores")
+        f_forn_fiscal = self.note_service.create_folder(
+            self.user.id, "Fiscal", parent_id=f_forn.id
+        )
+        note_c = self.note_service.save_note(
+            self.user.id, title="Nota Fornecedor", content="Conteúdo C", folder_id=f_forn_fiscal.id
+        )
+        with self.assertRaises(ValueError):
+            self.note_service.move_folder(
+                self.user.id, f_forn_fiscal.id, new_parent_id=f_clientes.id
+            )
+        # Após falha esperada, pasta e nota permanecem intactas
+        self.assertEqual(self.note_service.get_folder(self.user.id, f_forn_fiscal.id).parent_id, f_forn.id)
+        self.assertEqual(self.note_service.get_note(self.user.id, note_c.id).folder_id, f_forn_fiscal.id)
+
+    def test_update_folder_atomic_rename_and_move(self):
+        f_a = self.note_service.create_folder(self.user.id, "Pasta A")
+        self.note_service.create_folder(self.user.id, "Pasta B")
+        f_proj = self.note_service.create_folder(self.user.id, "Projetos")
+        note_a = self.note_service.save_note(
+            self.user.id, title="Nota A", content="Teste", folder_id=f_a.id
+        )
+
+        # Renomeia 'Pasta A' para 'Pasta B' e move para 'Projetos' em operação única atômica
+        updated = self.note_service.update_folder(
+            self.user.id, folder_id=f_a.id, new_name="Pasta B", new_parent_id=f_proj.id
+        )
+        self.assertEqual(updated.name, "Pasta B")
+        self.assertEqual(updated.parent_id, f_proj.id)
+        self.assertEqual(self.note_service.get_note(self.user.id, note_a.id).folder_id, f_a.id)
+
+        # Conflito ao mover de volta para a Raiz (onde já existe outra 'Pasta B') não deve alterar nada
+        with self.assertRaises(ValueError):
+            self.note_service.update_folder(
+                self.user.id, folder_id=f_a.id, new_name="Pasta B", new_parent_id=None
+            )
+        unchanged = self.note_service.get_folder(self.user.id, f_a.id)
+        self.assertEqual(unchanged.name, "Pasta B")
+        self.assertEqual(unchanged.parent_id, f_proj.id)
+
+    def test_folder_tree_options_unique_and_distinguish_homonyms(self):
+        f_root_fiscal = self.note_service.create_folder(self.user.id, "Fiscal")
+        f_clientes = self.note_service.create_folder(self.user.id, "Clientes")
+        f_cli_fiscal = self.note_service.create_folder(
+            self.user.id, "Fiscal", parent_id=f_clientes.id
+        )
+        f_nested_fiscal = self.note_service.create_folder(
+            self.user.id, "Fiscal", parent_id=f_cli_fiscal.id
+        )
+        f_forn = self.note_service.create_folder(self.user.id, "Fornecedores")
+        f_forn_fiscal = self.note_service.create_folder(
+            self.user.id, "Fiscal", parent_id=f_forn.id
+        )
+        # Caso extremo: pasta com nome literal igual ao texto da opção Raiz
+        f_literal = self.note_service.create_folder(self.user.id, "Sem pasta (Raiz)")
+
+        options = self.note_service.get_folder_tree_options(self.user.id)
+        ids = [fid for fid, _ in options]
+        labels = [lbl for _, lbl in options]
+
+        # Todos os rótulos e IDs devem ser 100% únicos
+        self.assertEqual(len(labels), len(set(labels)))
+        self.assertEqual(len(ids), len(set(ids)))
+
+        by_id = dict(options)
+        self.assertIn("Raiz", by_id[f_root_fiscal.id])
+        self.assertIn("Clientes / Fiscal", by_id[f_cli_fiscal.id])
+        self.assertIn("Clientes / Fiscal / Fiscal", by_id[f_nested_fiscal.id])
+        self.assertIn("Fornecedores / Fiscal", by_id[f_forn_fiscal.id])
+        self.assertNotEqual(by_id[None], by_id[f_literal.id])
+
+        # Exclusão por ID remove apenas a pasta e seus descendentes, mantendo homônimos de outros ramos
+        filtered = self.note_service.get_folder_tree_options(
+            self.user.id, exclude_folder_id=f_cli_fiscal.id
+        )
+        filtered_ids = {fid for fid, _ in filtered}
+        self.assertNotIn(f_cli_fiscal.id, filtered_ids)
+        self.assertNotIn(f_nested_fiscal.id, filtered_ids)
+        self.assertIn(f_root_fiscal.id, filtered_ids)
+        self.assertIn(f_forn_fiscal.id, filtered_ids)
+
+    def test_ui_move_homonymous_folder_preserves_open_note_and_selects_by_id(self):
+        import customtkinter as ctk
+        from views.notes_view import NotesView, FolderDialog, MoveNoteDialog
+
+        f_emp_a = self.note_service.create_folder(self.user.id, "Empresa A")
+        f_a_docs = self.note_service.create_folder(self.user.id, "Docs", parent_id=f_emp_a.id)
+        f_emp_b = self.note_service.create_folder(self.user.id, "Empresa B")
+        f_b_docs = self.note_service.create_folder(self.user.id, "Docs", parent_id=f_emp_b.id)
+        f_b_sub = self.note_service.create_folder(self.user.id, "Modelos", parent_id=f_b_docs.id)
+        f_emp_c = self.note_service.create_folder(self.user.id, "Empresa C")
+        f_c_docs = self.note_service.create_folder(self.user.id, "Docs", parent_id=f_emp_c.id)
+
+        note_a = self.note_service.save_note(
+            self.user.id, title="Nota A", content="Texto A", folder_id=f_a_docs.id
+        )
+        note_b = self.note_service.save_note(
+            self.user.id, title="Nota B", content="Texto B", folder_id=f_b_docs.id
+        )
+        note_b_sub = self.note_service.save_note(
+            self.user.id, title="Nota B Sub", content="Texto B Sub", folder_id=f_b_sub.id
+        )
+        note_c = self.note_service.save_note(
+            self.user.id, title="Nota C", content="Texto C", folder_id=f_c_docs.id
+        )
+
+        root = ctk.CTk()
+        root.withdraw()
+        try:
+            view = NotesView(
+                root,
+                current_user=self.user,
+                note_service=self.note_service,
+                initial_note_id=note_b.id,
+            )
+            view.pack(fill="both", expand=True)
+            root.update()
+
+            # A nota aberta em 'Empresa B / Docs' deve apontar exatamente para f_b_docs.id
+            self.assertEqual(view._get_editor_selected_folder_id(), f_b_docs.id)
+
+            # Salvar a nota ativa NÃO deve transferi-la para 'Empresa A / Docs'
+            view.txt_content.insert("end", " editado")
+            self.assertTrue(view.save_current_note(silent=True))
+            self.assertEqual(
+                self.note_service.get_note(self.user.id, note_b.id).folder_id,
+                f_b_docs.id,
+            )
+
+            # Move 'Empresa B / Docs' para dentro de 'Empresa C / Docs' via FolderDialog
+            diag = FolderDialog(
+                view,
+                note_service=self.note_service,
+                user_id=self.user.id,
+                folder=f_b_docs,
+                auto_wait=False,
+            )
+            root.update()
+            dest_label = dict(diag.folder_options)[f_c_docs.id]
+            diag.combo_parent.set(dest_label)
+            diag._on_parent_selected(dest_label)
+            self.assertEqual(diag._get_selected_parent_id(), f_c_docs.id)
+            diag._on_save()
+            root.update()
+
+            self.assertIsNotNone(diag.result_folder)
+            self.assertEqual(diag.result_folder.id, f_b_docs.id)
+            self.assertEqual(diag.result_folder.parent_id, f_c_docs.id)
+
+            view._apply_folder_moved_or_updated(diag.result_folder)
+            root.update()
+
+            # A hierarquia e o combo do editor devem manter exatamente f_b_docs.id
+            path_map = self.note_service.get_folder_path_map(self.user.id)
+            self.assertEqual(path_map[f_c_docs.id], "Empresa C / Docs")
+            self.assertEqual(path_map[f_b_docs.id], "Empresa C / Docs / Docs")
+            self.assertEqual(path_map[f_b_sub.id], "Empresa C / Docs / Docs / Modelos")
+            self.assertEqual(view._get_editor_selected_folder_id(), f_b_docs.id)
+
+            # Novo salvamento da nota ativa continua vinculando-a a f_b_docs.id (jamais a f_c_docs.id)
+            view.txt_content.insert("end", " pos-movimento")
+            self.assertTrue(view.save_current_note(silent=True))
+            self.assertEqual(self.note_service.get_note(self.user.id, note_b.id).folder_id, f_b_docs.id)
+            self.assertEqual(self.note_service.get_note(self.user.id, note_b_sub.id).folder_id, f_b_sub.id)
+            self.assertEqual(self.note_service.get_note(self.user.id, note_c.id).folder_id, f_c_docs.id)
+            self.assertEqual(self.note_service.get_note(self.user.id, note_a.id).folder_id, f_a_docs.id)
+
+            # MoveNoteDialog distingue 'Empresa C / Docs' de 'Empresa C / Docs / Docs' pelo ID
+            move_diag = MoveNoteDialog(
+                view,
+                note_service=self.note_service,
+                user_id=self.user.id,
+                note=note_a,
+                auto_wait=False,
+            )
+            root.update()
+            target_nested_label = dict(move_diag.folder_options)[f_b_docs.id]
+            move_diag.combo_dest.set(target_nested_label)
+            move_diag._on_dest_selected(target_nested_label)
+            self.assertEqual(move_diag._get_selected_folder_id(), f_b_docs.id)
+            move_diag._on_confirm_move()
+            root.update()
+
+            self.assertEqual(self.note_service.get_note(self.user.id, note_a.id).folder_id, f_b_docs.id)
+            self.assertEqual(self.note_service.get_note(self.user.id, note_c.id).folder_id, f_c_docs.id)
+        finally:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
 
 if __name__ == "__main__":
     unittest.main()

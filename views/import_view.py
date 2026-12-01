@@ -47,6 +47,9 @@ class ImportView(ctk.CTkFrame):
         self.selected_files: List[str] = []
         self.last_imported_info: Optional[Dict[str, Any]] = None
         self.folder_options: List[Tuple[Optional[int], str]] = []
+        self._folder_label_to_id: Dict[str, Optional[int]] = {}
+        self._folder_id_to_label: Dict[Optional[int], str] = {}
+        self._selected_target_folder_id: Optional[int] = None
 
         self._build_ui()
         self._refresh_target_folder_options()
@@ -213,6 +216,7 @@ class ImportView(ctk.CTkFrame):
             dropdown_fg_color=config.COLORS["card_dark"],
             dropdown_text_color=config.COLORS["text_dark"],
             dropdown_hover_color=config.COLORS["primary"],
+            command=self._on_target_folder_selected,
         )
         self.combo_target_folder.pack(side="left", padx=(0, 8))
 
@@ -354,24 +358,31 @@ class ImportView(ctk.CTkFrame):
         self.txt_log.pack(fill="both", expand=True, padx=15, pady=(0, 15))
 
     def _refresh_target_folder_options(self, selected_folder_id: Optional[int] = None):
-        """Atualiza o seletor de pastas disponíveis para importação."""
+        """Atualiza o seletor de pastas disponíveis para importação (identificação por ID)."""
         self.folder_options = self.note_service.get_folder_tree_options(self.current_user.id)
+        self._folder_label_to_id = {lbl: fid for fid, lbl in self.folder_options}
+        self._folder_id_to_label = {fid: lbl for fid, lbl in self.folder_options}
         labels = [lbl for _, lbl in self.folder_options]
         self.combo_target_folder.configure(values=labels)
 
-        chosen = labels[0] if labels else "📁 Sem pasta (Raiz)"
-        for fid, lbl in self.folder_options:
-            if fid == selected_folder_id:
-                chosen = lbl
-                break
+        if selected_folder_id in self._folder_id_to_label:
+            self._selected_target_folder_id = selected_folder_id
+            chosen = self._folder_id_to_label[selected_folder_id]
+        else:
+            self._selected_target_folder_id = None
+            chosen = labels[0] if labels else "📁 Sem pasta (Raiz)"
         self.combo_target_folder.set(chosen)
+
+    def _on_target_folder_selected(self, chosen_label: str):
+        if chosen_label in self._folder_label_to_id:
+            self._selected_target_folder_id = self._folder_label_to_id[chosen_label]
 
     def _get_preselected_folder_id(self) -> Optional[int]:
         chosen = self.combo_target_folder.get()
-        for fid, lbl in self.folder_options:
-            if lbl == chosen:
-                return fid
-        return None
+        if chosen in self._folder_label_to_id:
+            self._selected_target_folder_id = self._folder_label_to_id[chosen]
+            return self._selected_target_folder_id
+        return self._selected_target_folder_id
 
     def _on_create_new_folder_clicked(self):
         current_sel = self._get_preselected_folder_id()

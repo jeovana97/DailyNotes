@@ -49,6 +49,8 @@ from utils.syntax_highlighter import (
 class FolderDialog(ctk.CTkToplevel):
     """
     Modal para criar ou editar (renomear / mover) uma Pasta ou Subpasta.
+    Identifica todas as pastas estritamente por ID, exibindo o caminho hierárquico
+    completo para diferenciar pastas com o mesmo nome.
     """
 
     def __init__(
@@ -58,6 +60,7 @@ class FolderDialog(ctk.CTkToplevel):
         user_id: int,
         folder: Optional[NoteFolder] = None,
         default_parent_id: Optional[int] = None,
+        auto_wait: bool = True,
     ):
         super().__init__(parent)
         self.note_service = note_service
@@ -66,15 +69,17 @@ class FolderDialog(ctk.CTkToplevel):
         self.result_folder: Optional[NoteFolder] = None
 
         is_edit = folder is not None
-        self.title("Editar Pasta" if is_edit else "Nova Pasta / Subpasta")
-        self.geometry("430x290")
+        self.title("Editar / Mover Pasta" if is_edit else "Nova Pasta / Subpasta")
+        dialog_w = 500
+        dialog_h = 335 if is_edit else 300
+        self.geometry(f"{dialog_w}x{dialog_h}")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
 
         self.update_idletasks()
-        px = parent.winfo_x() + (parent.winfo_width() // 2) - 215
-        py = parent.winfo_y() + (parent.winfo_height() // 2) - 145
+        px = parent.winfo_x() + (parent.winfo_width() // 2) - (dialog_w // 2)
+        py = parent.winfo_y() + (parent.winfo_height() // 2) - (dialog_h // 2)
         self.geometry(f"+{max(50, px)}+{max(50, py)}")
 
         self.container = ctk.CTkFrame(
@@ -87,14 +92,28 @@ class FolderDialog(ctk.CTkToplevel):
         self.container.pack(fill="both", expand=True, padx=15, pady=15)
 
         header_icon = "✏️" if is_edit else "📁"
-        header_text = "Editar Pasta" if is_edit else "Criar Nova Pasta ou Subpasta"
+        header_text = "Editar / Mover Pasta" if is_edit else "Criar Nova Pasta ou Subpasta"
         self.lbl_title = ctk.CTkLabel(
             self.container,
             text=f"{header_icon} {header_text}",
             font=ctk.CTkFont(size=15, weight="bold"),
             text_color=config.COLORS["text_dark"],
         )
-        self.lbl_title.pack(pady=(14, 12))
+        self.lbl_title.pack(pady=(14, 6 if is_edit else 12))
+
+        if is_edit:
+            path_map = self.note_service.get_folder_path_map(self.user_id)
+            current_full_path = path_map.get(folder.id, folder.name)
+            self.lbl_current_path = ctk.CTkLabel(
+                self.container,
+                text=f"📍 Caminho atual: {current_full_path}",
+                font=ctk.CTkFont(size=11),
+                text_color=config.COLORS["text_muted"],
+                anchor="w",
+                wraplength=430,
+                justify="left",
+            )
+            self.lbl_current_path.pack(fill="x", padx=20, pady=(0, 10))
 
         # Campo Nome da Pasta
         lbl_name = ctk.CTkLabel(
@@ -116,7 +135,7 @@ class FolderDialog(ctk.CTkToplevel):
         if is_edit:
             self.entry_name.insert(0, folder.name)
 
-        # Seletor de Pasta Pai (para permitir criar subpastas)
+        # Seletor de Pasta Pai (para criar subpastas ou mover preservando hierarquia)
         lbl_parent = ctk.CTkLabel(
             self.container,
             text="Localização (Pasta Pai):",
@@ -130,8 +149,15 @@ class FolderDialog(ctk.CTkToplevel):
         self.folder_options: List[Tuple[Optional[int], str]] = self.note_service.get_folder_tree_options(
             self.user_id, exclude_folder_id=exclude_id
         )
+        self._label_to_id: Dict[str, Optional[int]] = {
+            label: fid for fid, label in self.folder_options
+        }
+        self._id_to_label: Dict[Optional[int], str] = {
+            fid: label for fid, label in self.folder_options
+        }
         option_labels = [label for _, label in self.folder_options]
 
+        self._selected_parent_id: Optional[int] = None
         self.combo_parent = ctk.CTkComboBox(
             self.container,
             values=option_labels,
@@ -145,15 +171,17 @@ class FolderDialog(ctk.CTkToplevel):
             dropdown_fg_color=config.COLORS["card_dark"],
             dropdown_text_color=config.COLORS["text_dark"],
             dropdown_hover_color=config.COLORS["primary"],
+            command=self._on_parent_selected,
         )
         self.combo_parent.pack(fill="x", padx=20, pady=(0, 16))
 
         target_parent_id = folder.parent_id if is_edit else default_parent_id
-        selected_label = option_labels[0]
-        for fid, label in self.folder_options:
-            if fid == target_parent_id:
-                selected_label = label
-                break
+        if target_parent_id in self._id_to_label:
+            self._selected_parent_id = target_parent_id
+            selected_label = self._id_to_label[target_parent_id]
+        else:
+            self._selected_parent_id = None
+            selected_label = option_labels[0]
         self.combo_parent.set(selected_label)
 
         # Botões
@@ -186,14 +214,25 @@ class FolderDialog(ctk.CTkToplevel):
 
         self.entry_name.bind("<Return>", lambda e: self._on_save())
         self.after(50, self.entry_name.focus_set)
-        self.wait_window(self)
+        if auto_wait:
+            self.wait_window(self)
+
+    def _on_parent_selected(self, chosen_label: str):
+        if chosen_label in self._label_to_id:
+            self._selected_parent_id = self._label_to_id[chosen_label]
+
+    def select_parent_by_id(self, parent_id: Optional[int]):
+        """Seleciona explicitamente a pasta pai pelo ID."""
+        if parent_id in self._id_to_label:
+            self._selected_parent_id = parent_id
+            self.combo_parent.set(self._id_to_label[parent_id])
 
     def _get_selected_parent_id(self) -> Optional[int]:
         chosen = self.combo_parent.get()
-        for fid, label in self.folder_options:
-            if label == chosen:
-                return fid
-        return None
+        if chosen in self._label_to_id:
+            self._selected_parent_id = self._label_to_id[chosen]
+            return self._selected_parent_id
+        return self._selected_parent_id
 
     def _on_save(self):
         name = self.entry_name.get().strip()
@@ -210,18 +249,12 @@ class FolderDialog(ctk.CTkToplevel):
                     parent_id=parent_id,
                 )
             else:
-                updated = self.note_service.rename_folder(
+                self.result_folder = self.note_service.update_folder(
                     user_id=self.user_id,
                     folder_id=self.folder.id,
                     new_name=name,
+                    new_parent_id=parent_id,
                 )
-                if updated.parent_id != parent_id:
-                    updated = self.note_service.move_folder(
-                        user_id=self.user_id,
-                        folder_id=self.folder.id,
-                        new_parent_id=parent_id,
-                    )
-                self.result_folder = updated
             self.destroy()
         except Exception as e:
             show_message(self, "Não foi possível salvar a pasta", str(e), kind="danger")
@@ -239,6 +272,7 @@ class MoveNoteDialog(ctk.CTkToplevel):
         note_service: NoteService,
         user_id: int,
         note: NoteItem,
+        auto_wait: bool = True,
     ):
         super().__init__(parent)
         self.note_service = note_service
@@ -247,14 +281,14 @@ class MoveNoteDialog(ctk.CTkToplevel):
         self.result_note: Optional[NoteItem] = None
 
         self.title("Mover Nota de Pasta")
-        self.geometry("440x290")
+        self.geometry("500x300")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
 
         self.update_idletasks()
-        px = parent.winfo_x() + (parent.winfo_width() // 2) - 220
-        py = parent.winfo_y() + (parent.winfo_height() // 2) - 145
+        px = parent.winfo_x() + (parent.winfo_width() // 2) - 250
+        py = parent.winfo_y() + (parent.winfo_height() // 2) - 150
         self.geometry(f"+{max(50, px)}+{max(50, py)}")
 
         self.container = ctk.CTkFrame(
@@ -288,6 +322,7 @@ class MoveNoteDialog(ctk.CTkToplevel):
             text_color=config.COLORS["text_muted"],
             justify="left",
             anchor="w",
+            wraplength=430,
         )
         self.lbl_note_info.pack(fill="x", padx=20, pady=(0, 12))
 
@@ -304,6 +339,10 @@ class MoveNoteDialog(ctk.CTkToplevel):
         dest_row.pack(fill="x", padx=20, pady=(0, 18))
 
         self.folder_options: List[Tuple[Optional[int], str]] = []
+        self._label_to_id: Dict[str, Optional[int]] = {}
+        self._id_to_label: Dict[Optional[int], str] = {}
+        self._selected_folder_id: Optional[int] = self.note.folder_id
+
         self.combo_dest = ctk.CTkComboBox(
             dest_row,
             values=["📁 Sem pasta (Raiz)"],
@@ -317,6 +356,7 @@ class MoveNoteDialog(ctk.CTkToplevel):
             dropdown_fg_color=config.COLORS["card_dark"],
             dropdown_text_color=config.COLORS["text_dark"],
             dropdown_hover_color=config.COLORS["primary"],
+            command=self._on_dest_selected,
         )
         self.combo_dest.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
@@ -364,26 +404,34 @@ class MoveNoteDialog(ctk.CTkToplevel):
         )
         self.btn_cancel.pack(side="right", fill="x", expand=True, padx=(6, 0))
 
-        self.wait_window(self)
+        if auto_wait:
+            self.wait_window(self)
 
     def _reload_options(self, selected_id: Optional[int] = None):
         self.folder_options = self.note_service.get_folder_tree_options(self.user_id)
+        self._label_to_id = {lbl: fid for fid, lbl in self.folder_options}
+        self._id_to_label = {fid: lbl for fid, lbl in self.folder_options}
         labels = [lbl for _, lbl in self.folder_options]
         self.combo_dest.configure(values=labels)
 
-        chosen = labels[0] if labels else "📁 Sem pasta (Raiz)"
-        for fid, lbl in self.folder_options:
-            if fid == selected_id:
-                chosen = lbl
-                break
+        if selected_id in self._id_to_label:
+            self._selected_folder_id = selected_id
+            chosen = self._id_to_label[selected_id]
+        else:
+            self._selected_folder_id = None
+            chosen = labels[0] if labels else "📁 Sem pasta (Raiz)"
         self.combo_dest.set(chosen)
+
+    def _on_dest_selected(self, chosen_label: str):
+        if chosen_label in self._label_to_id:
+            self._selected_folder_id = self._label_to_id[chosen_label]
 
     def _get_selected_folder_id(self) -> Optional[int]:
         chosen = self.combo_dest.get()
-        for fid, lbl in self.folder_options:
-            if lbl == chosen:
-                return fid
-        return None
+        if chosen in self._label_to_id:
+            self._selected_folder_id = self._label_to_id[chosen]
+            return self._selected_folder_id
+        return self._selected_folder_id
 
     def _on_quick_new_folder(self):
         current_sel = self._get_selected_folder_id()
@@ -432,14 +480,14 @@ class SelectImportFolderDialog(ctk.CTkToplevel):
         self.selected_folder_id: Optional[int] = default_folder_id
 
         self.title("Escolher Pasta para Importar Nota(s)")
-        self.geometry("490x385")
+        self.geometry("520x390")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
 
         self.update_idletasks()
-        px = parent.winfo_x() + (parent.winfo_width() // 2) - 245
-        py = parent.winfo_y() + (parent.winfo_height() // 2) - 192
+        px = parent.winfo_x() + (parent.winfo_width() // 2) - 260
+        py = parent.winfo_y() + (parent.winfo_height() // 2) - 195
         self.geometry(f"+{max(50, px)}+{max(50, py)}")
 
         self.container = ctk.CTkFrame(
@@ -484,6 +532,10 @@ class SelectImportFolderDialog(ctk.CTkToplevel):
         dest_row.pack(fill="x", padx=20, pady=(0, 14))
 
         self.folder_options: List[Tuple[Optional[int], str]] = []
+        self._label_to_id: Dict[str, Optional[int]] = {}
+        self._id_to_label: Dict[Optional[int], str] = {}
+        self._combo_selected_folder_id: Optional[int] = default_folder_id
+
         self.combo_dest = ctk.CTkComboBox(
             dest_row,
             values=["📁 Sem pasta (Raiz)"],
@@ -497,6 +549,7 @@ class SelectImportFolderDialog(ctk.CTkToplevel):
             dropdown_fg_color=config.COLORS["card_dark"],
             dropdown_text_color=config.COLORS["text_dark"],
             dropdown_hover_color=config.COLORS["primary"],
+            command=self._on_dest_selected,
         )
         self.combo_dest.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
@@ -587,22 +640,29 @@ class SelectImportFolderDialog(ctk.CTkToplevel):
 
     def _reload_options(self, selected_id: Optional[int] = None):
         self.folder_options = self.note_service.get_folder_tree_options(self.user_id)
+        self._label_to_id = {lbl: fid for fid, lbl in self.folder_options}
+        self._id_to_label = {fid: lbl for fid, lbl in self.folder_options}
         labels = [lbl for _, lbl in self.folder_options]
         self.combo_dest.configure(values=labels)
 
-        chosen = labels[0] if labels else "📁 Sem pasta (Raiz)"
-        for fid, lbl in self.folder_options:
-            if fid == selected_id:
-                chosen = lbl
-                break
+        if selected_id in self._id_to_label:
+            self._combo_selected_folder_id = selected_id
+            chosen = self._id_to_label[selected_id]
+        else:
+            self._combo_selected_folder_id = None
+            chosen = labels[0] if labels else "📁 Sem pasta (Raiz)"
         self.combo_dest.set(chosen)
+
+    def _on_dest_selected(self, chosen_label: str):
+        if chosen_label in self._label_to_id:
+            self._combo_selected_folder_id = self._label_to_id[chosen_label]
 
     def _get_selected_folder_id(self) -> Optional[int]:
         chosen = self.combo_dest.get()
-        for fid, lbl in self.folder_options:
-            if lbl == chosen:
-                return fid
-        return None
+        if chosen in self._label_to_id:
+            self._combo_selected_folder_id = self._label_to_id[chosen]
+            return self._combo_selected_folder_id
+        return self._combo_selected_folder_id
 
     def _on_open_folder_dialog(self):
         current_sel = self._get_selected_folder_id()
@@ -680,8 +740,11 @@ class NotesView(ctk.CTkFrame):
         self._search_matches: List[Tuple[str, str]] = []
         self._current_match_idx: int = -1
 
-        # Mapeamento do combo de pastas no editor
+        # Mapeamento do combo de pastas no editor (identificação estritamente por ID)
         self.editor_folder_options: List[Tuple[Optional[int], str]] = []
+        self._editor_label_to_id: Dict[str, Optional[int]] = {}
+        self._editor_id_to_label: Dict[Optional[int], str] = {}
+        self._editor_folder_id: Optional[int] = initial_folder_id
 
         # Controle de alterações não salvas e autosave
         self.has_unsaved_changes = False
@@ -906,7 +969,7 @@ class NotesView(ctk.CTkFrame):
         self.combo_folder = ctk.CTkComboBox(
             title_row,
             values=["📁 Sem pasta (Raiz)"],
-            width=220,
+            width=260,
             height=36,
             corner_radius=8,
             state="readonly",
@@ -1361,6 +1424,14 @@ class NotesView(ctk.CTkFrame):
             return clean
         return clean[: max_chars - 3].rstrip() + "..."
 
+    @classmethod
+    def _truncate_path_end(cls, text: str, max_chars: int = 34) -> str:
+        """Trunca caminhos hierárquicos longos preservando o final (subpasta atual)."""
+        clean = (text or "").strip()
+        if len(clean) <= max_chars:
+            return clean
+        return "..." + clean[-(max_chars - 3) :].lstrip()
+
     def _update_selected_context_label(self):
         if self.selected_folder_id is None:
             self.lbl_selected_context.configure(text="📍 Local ativo: Raiz (Sem pasta)")
@@ -1368,29 +1439,31 @@ class NotesView(ctk.CTkFrame):
             path_map = self.note_service.get_folder_path_map(self.current_user.id)
             folder_path = path_map.get(self.selected_folder_id, "Raiz (Sem pasta)")
             self.lbl_selected_context.configure(
-                text=f"📍 Pasta: {self._truncate_label(folder_path, 32)}"
+                text=f"📍 Pasta: {self._truncate_path_end(folder_path, 34)}"
             )
 
     def _refresh_folder_combo(self, selected_folder_id: Optional[int] = None):
-        """Atualiza o combobox de seleção de pasta no topo do editor."""
+        """Atualiza o combobox de seleção de pasta no topo do editor, resolvendo sempre pelo ID."""
         self.editor_folder_options = self.note_service.get_folder_tree_options(self.current_user.id)
+        self._editor_label_to_id = {lbl: fid for fid, lbl in self.editor_folder_options}
+        self._editor_id_to_label = {fid: lbl for fid, lbl in self.editor_folder_options}
         labels = [lbl for _, lbl in self.editor_folder_options]
         self.combo_folder.configure(values=labels)
 
-        target_id = selected_folder_id
-        chosen_label = labels[0] if labels else "📁 Sem pasta (Raiz)"
-        for fid, lbl in self.editor_folder_options:
-            if fid == target_id:
-                chosen_label = lbl
-                break
+        if selected_folder_id in self._editor_id_to_label:
+            self._editor_folder_id = selected_folder_id
+            chosen_label = self._editor_id_to_label[selected_folder_id]
+        else:
+            self._editor_folder_id = None
+            chosen_label = labels[0] if labels else "📁 Sem pasta (Raiz)"
         self.combo_folder.set(chosen_label)
 
     def _get_editor_selected_folder_id(self) -> Optional[int]:
         current_label = self.combo_folder.get()
-        for fid, lbl in self.editor_folder_options:
-            if lbl == current_label:
-                return fid
-        return None
+        if current_label in self._editor_label_to_id:
+            self._editor_folder_id = self._editor_label_to_id[current_label]
+            return self._editor_folder_id
+        return self._editor_folder_id
 
     def _refresh_tree(self):
         """
@@ -1638,7 +1711,11 @@ class NotesView(ctk.CTkFrame):
     def _select_root_folder(self):
         self.selected_folder_id = None
         if self.active_note is None:
-            self._refresh_folder_combo(None)
+            self._suppress_change_events = True
+            try:
+                self._refresh_folder_combo(None)
+            finally:
+                self._suppress_change_events = False
         self._refresh_tree()
 
     def _on_folder_row_clicked(self, folder_id: int):
@@ -1650,7 +1727,11 @@ class NotesView(ctk.CTkFrame):
 
         # Se estiver criando uma nota nova ainda não salva, já sugere a pasta clicada
         if self.active_note is None:
-            self._refresh_folder_combo(folder_id)
+            self._suppress_change_events = True
+            try:
+                self._refresh_folder_combo(folder_id)
+            finally:
+                self._suppress_change_events = False
 
         self._refresh_tree()
 
@@ -1665,31 +1746,74 @@ class NotesView(ctk.CTkFrame):
         )
         if diag.result_folder:
             new_f = diag.result_folder
-            self.expanded_folders.add(new_f.id)
-            if new_f.parent_id is not None:
-                self.expanded_folders.add(new_f.parent_id)
+            self._expand_folder_and_ancestors(new_f.id)
             self.selected_folder_id = new_f.id
 
             current_editor_folder = (
-                self.active_note.folder_id if self.active_note else new_f.id
+                self.active_note.folder_id if self.active_note is not None else new_f.id
             )
-            self._refresh_folder_combo(current_editor_folder)
+            self._suppress_change_events = True
+            try:
+                self._refresh_folder_combo(current_editor_folder)
+            finally:
+                self._suppress_change_events = False
             self._refresh_tree()
 
+    def _apply_folder_moved_or_updated(self, updated: NoteFolder):
+        """
+        Atualiza a árvore e os seletores após renomear ou mover uma pasta, preservando
+        integralmente o folder_id real da nota ativa sem jamais reinterpretar por nome.
+        """
+        self._expand_folder_and_ancestors(updated.id)
+        self.selected_folder_id = updated.id
+
+        if self.active_note is not None:
+            # Atualiza o nome de pasta auxiliar da nota ativa sem perder alterações não salvas
+            # e preservando exatamente o folder_id original da nota.
+            fresh_note = self.note_service.get_note(self.current_user.id, self.active_note.id)
+            if fresh_note is not None:
+                self.active_note.folder_id = fresh_note.folder_id
+                self.active_note.folder_name = fresh_note.folder_name
+            target_editor_folder_id = (
+                self.active_note.folder_id
+                if not self.has_unsaved_changes
+                else self._editor_folder_id
+            )
+        else:
+            target_editor_folder_id = self._editor_folder_id
+
+        self._suppress_change_events = True
+        try:
+            self._refresh_folder_combo(target_editor_folder_id)
+        finally:
+            self._suppress_change_events = False
+        self._refresh_tree()
+
     def _on_edit_folder(self, folder: NoteFolder):
+        fresh_folder = self.note_service.get_folder(self.current_user.id, folder.id)
+        if not fresh_folder:
+            self._refresh_tree()
+            return
         diag = FolderDialog(
             self,
             note_service=self.note_service,
             user_id=self.current_user.id,
-            folder=folder,
+            folder=fresh_folder,
         )
         if diag.result_folder:
-            updated = diag.result_folder
-            if updated.parent_id is not None:
-                self.expanded_folders.add(updated.parent_id)
-            current_editor_folder = self._get_editor_selected_folder_id()
-            self._refresh_folder_combo(current_editor_folder)
-            self._refresh_tree()
+            self._apply_folder_moved_or_updated(diag.result_folder)
+
+    def _quick_move_folder(self, folder: NoteFolder, target_parent_id: Optional[int]):
+        """Move imediatamente uma pasta para o parent_id informado (identificação por ID)."""
+        try:
+            updated = self.note_service.move_folder(
+                user_id=self.current_user.id,
+                folder_id=folder.id,
+                new_parent_id=target_parent_id,
+            )
+            self._apply_folder_moved_or_updated(updated)
+        except Exception as e:
+            show_message(self, "Não foi possível mover a pasta", str(e), kind="danger")
 
     def _on_delete_folder(self, folder: NoteFolder):
         confirmed = ask_confirmation(
@@ -1713,8 +1837,19 @@ class NotesView(ctk.CTkFrame):
         if self.active_note and self.active_note.folder_id in affected_folder_ids:
             self.has_unsaved_changes = False
             self._prepare_blank_note(folder_id=None)
+            target_editor_folder = None
+        elif self.active_note is not None:
+            target_editor_folder = self.active_note.folder_id
+        elif self._editor_folder_id in affected_folder_ids:
+            target_editor_folder = None
+        else:
+            target_editor_folder = self._editor_folder_id
 
-        self._refresh_folder_combo(self._get_editor_selected_folder_id())
+        self._suppress_change_events = True
+        try:
+            self._refresh_folder_combo(target_editor_folder)
+        finally:
+            self._suppress_change_events = False
         self._refresh_tree()
 
     def _show_folder_context_menu_at_widget(self, folder: NoteFolder, widget):
@@ -1757,12 +1892,38 @@ class NotesView(ctk.CTkFrame):
         )
         menu.add_separator()
         menu.add_command(
-            label="✏️ Renomear / Mover Pasta",
-            command=lambda: self._on_edit_folder(folder),
+            label="✏️ Renomear / Mover Pasta...",
+            command=lambda f=folder: self._on_edit_folder(f),
         )
+
+        # Submenu rápido para mover a pasta diretamente para outro destino (identificado por ID)
+        move_folder_submenu = tk.Menu(
+            menu,
+            tearoff=0,
+            bg=menu_bg,
+            fg=menu_fg,
+            activebackground=active_bg,
+            activeforeground="#FFFFFF",
+            font=("Segoe UI", 10),
+            relief="flat",
+            bd=1,
+        )
+        folder_dest_options = self.note_service.get_folder_tree_options(
+            self.current_user.id, exclude_folder_id=folder.id
+        )
+        for dest_id, dest_label in folder_dest_options:
+            is_current_parent = (dest_id == folder.parent_id)
+            prefix = "✔ " if is_current_parent else "    "
+            move_folder_submenu.add_command(
+                label=f"{prefix}{dest_label}",
+                state="disabled" if is_current_parent else "normal",
+                command=lambda target_pid=dest_id, f=folder: self._quick_move_folder(f, target_pid),
+            )
+        menu.add_cascade(label="📂 Mover pasta para", menu=move_folder_submenu)
+
         menu.add_command(
             label="🗑️ Excluir Pasta",
-            command=lambda: self._on_delete_folder(folder),
+            command=lambda f=folder: self._on_delete_folder(f),
         )
         try:
             menu.tk_popup(x_root, y_root)
@@ -1913,7 +2074,14 @@ class NotesView(ctk.CTkFrame):
                 self._suppress_change_events = False
             self._update_status_indicator(saved=True, timestamp=moved_note.updated_at)
         else:
-            self._refresh_folder_combo(self._get_editor_selected_folder_id())
+            target_editor_folder = (
+                self.active_note.folder_id if self.active_note is not None else self._editor_folder_id
+            )
+            self._suppress_change_events = True
+            try:
+                self._refresh_folder_combo(target_editor_folder)
+            finally:
+                self._suppress_change_events = False
 
         self._refresh_tree()
 
@@ -2070,16 +2238,17 @@ class NotesView(ctk.CTkFrame):
             text_color=config.COLORS["warning"],
         )
 
-    def _on_folder_combo_changed(self, _selected_label: str):
+    def _on_folder_combo_changed(self, selected_label: str):
         if self._suppress_change_events:
             return
+        if selected_label in self._editor_label_to_id:
+            self._editor_folder_id = self._editor_label_to_id[selected_label]
         # Se a nota já existe no banco e possui título válido, move imediatamente para a pasta selecionada
         if self.active_note is not None and self.entry_title.get().strip():
             new_folder_id = self._get_editor_selected_folder_id()
             if new_folder_id != self.active_note.folder_id:
                 if self.save_current_note(silent=True):
-                    if new_folder_id is not None:
-                        self._apply_note_moved(self.active_note)
+                    self._apply_note_moved(self.active_note)
                     return
         self._on_field_modified()
 
@@ -2195,8 +2364,9 @@ class NotesView(ctk.CTkFrame):
 
             self.active_note = saved_note
             self.selected_folder_id = saved_note.folder_id
+            self._editor_folder_id = saved_note.folder_id
             if saved_note.folder_id is not None:
-                self.expanded_folders.add(saved_note.folder_id)
+                self._expand_folder_and_ancestors(saved_note.folder_id)
 
             self.has_unsaved_changes = False
             self._update_status_indicator(saved=True, timestamp=saved_note.updated_at)

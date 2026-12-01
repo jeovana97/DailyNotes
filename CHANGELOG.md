@@ -7,6 +7,18 @@ e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/p
 
 ---
 
+## [1.8.2] - 2026-12-01
+### Fixed
+- **Mantida a formatação de texto (`B`, `I`, `U`, `S`) durante digitação rápida:**
+  - Substituído o controle anterior de eventos `<KeyPress>`/`<KeyRelease>` em `utils/rich_text.py` por um hook leve em Tcl puro (`_install_insert_hook` / `_on_user_insert`) que intercepta inserções interativas de forma atômica no `tk.Text`, garantindo que **Negrito (`B`)**, **Itálico (`I`)**, **Sublinhado (`U`)** e **Riscado (`S`)** permaneçam ativos e aplicados mesmo em digitação rápida (*key rollover*, `Shift`, acentos/dead-keys, auto-repeat e substituição de seleção).
+  - Preservados os estados `B/I/U/S` ativos para digitação contínua ao trocar a família ou o tamanho da fonte sem seleção.
+- **Corrigida a movimentação e organização de pastas e subpastas com nomes iguais (identificação estrita por ID):**
+  - Atualizado `NoteService.get_folder_tree_options` (`services/note_service.py`) para gerar rótulos **100% únicos** com o caminho hierárquico completo nas subpastas (ex.: `Clientes / Fiscal`, `Clientes / Fiscal / Fiscal`) e indicação explícita `(Raiz)` para pastas homônimas na raiz, eliminando colisões de rótulo nos seletores.
+  - Adicionada operação transacional atômica `NoteService.update_folder` (e consolidado `move_folder`) validando ciclos e duplicidade de irmãs no destino final exclusivamente por ID, sem jamais alterar `notes.folder_id` nem desmontar subpastas filhas durante a movimentação.
+  - Corrigidos todos os seletores de pasta em `views/notes_view.py` (`FolderDialog`, `MoveNoteDialog`, `SelectImportFolderDialog` e `NotesView`) e `views/import_view.py` para mapear e rastrear pastas exclusivamente pelos seus **IDs**, preservando o `folder_id` real da nota ativa no editor ao renomear ou mover pastas (evitando transferências indevidas de notas entre pastas de mesmo nome), exibindo o caminho atual completo em `FolderDialog`, expandindo todos os ancestrais do destino e adicionando o submenu rápido **📂 Mover pasta para** por ID.
+
+---
+
 ## [1.8.1] - 2026-11-27
 ### Fixed
 - **Corrigida lentidão e travamento na abertura do Diário do Dia, troca de dias (Anterior / Hoje / Próximo) e colagem de textos (`Ctrl+V`):**

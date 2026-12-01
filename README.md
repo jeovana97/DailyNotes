@@ -1,6 +1,6 @@
 # Diário de Anotações Inteligente (DailyNotes) 📓
 
-**Versão atual:** `1.8.1`
+**Versão atual:** `1.8.2`
 
 O **Diário de Anotações Inteligente (DailyNotes)** é um sistema desktop completo para Windows, desenvolvido em **Python** e **CustomTkinter**, projetado para centralizar, organizar e consultar tanto **anotações diárias por data** quanto **notas técnicas/permanentes organizadas em pastas e subpastas**.
 
@@ -27,7 +27,7 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 
 ### 2. 🗂️ Notas & Pastas (Notas sem Vínculo com Datas)
 - **Organização Livre por Assunto:** Ideal para guardar scripts SQL, senhas, leiautes XML, procedimentos, links úteis e anotações de referência permanente.
-- **Pastas e Subpastas Ilimitadas:** Crie pastas principais e subpastas aninhadas, renomeie ou exclua pastas facilmente.
+- **Pastas e Subpastas Ilimitadas:** Crie pastas principais e subpastas aninhadas, renomeie, mova (preservando a hierarquia e identificando cada pasta pelo seu ID, inclusive quando houver nomes iguais em diferentes níveis) ou exclua pastas facilmente.
 - **Formatação Rica, Cores XML/SQL, Conversão de Caixa e Atalhos:** Barra de ferramentas integrada com seletores de **Fonte** e **Tamanho**, botões **Negrito (`B`)**, **Itálico (`I`)**, **Sublinhado (`U`)**, **Riscado (`S`)**, **🔠 MAIÚSCULO**, **🔡 minúsculo**, **</> XML (Cor)**, **🗄️ SQL (Cor)** e **🎨 Limpar Cor**, atalhos **`F5`** (data/hora) e **`Ctrl+Space`** (corretor/autocompletar), histórico unificado de **Desfazer (`Ctrl+Z`) / Refazer (`Ctrl+Y`)** e detecção automática de cores ao abrir notas com XML ou SQL.
 - **Importação Direta para Pastas:** Botão **📥 Importar** para importar arquivos `.txt`, `.doc`, `.docx`, `.sql`, `.xml` e `.bat` com qualquer nome (sem precisar de formato de data), perguntando em qual pasta deseja colocar a nota ou permitindo criar uma nova pasta na hora.
 - **Mover Nota de Pasta:** Mova qualquer nota entre pastas pelo seletor no topo do editor, pelo botão **📂 Mover** ou pelo menu de opções (`⋯` / clique direito na nota).

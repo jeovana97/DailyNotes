@@ -482,6 +482,151 @@ class TestRichTextControllerAndUndoRedo(unittest.TestCase):
         self.assertTrue(perform_undo(self.textbox))
         self.assertEqual(tb.get("1.0", "end-1c"), "<nfe><id>1</id></nfe>")
 
+    def _simulate_fast_typing(self, text: str):
+        """
+        Simula digitação muito rápida com key rollover (vários tk::TextInsert em rajada
+        sem aguardar KeyRelease intermediário, incluindo Shift, acentos, espaços e Enter).
+        """
+        tb = self.textbox._textbox
+        for ch in text:
+            tb.tk.call("tk::TextInsert", tb._w, ch)
+
+    def test_fast_typing_preserves_bold_italic_underline_overstrike_individually_and_combined(self):
+        """
+        Digitação muito rápida (rollover sem KeyRelease intermediário, acentos, maiúsculas,
+        espaços e Enter) deve manter B, I, U e S em 100% de cada caractere digitado.
+        """
+        tb = self.textbox._textbox
+
+        # 1. Texto normal inicial
+        self._simulate_fast_typing("Inicio ")
+
+        # 2. Ativa B, I, U e S simultaneamente (sem seleção) e digita rápido frase com acentos e Enter
+        self.ctrl.toggle_bold()
+        self.ctrl.toggle_italic()
+        self.ctrl.toggle_underline()
+        self.ctrl.toggle_overstrike()
+        self.assertTrue(self.ctrl.typing_bold)
+        self.assertTrue(self.ctrl.typing_italic)
+        self.assertTrue(self.ctrl.typing_underline)
+        self.assertTrue(self.ctrl.typing_overstrike)
+
+        styled_phrase = "Atenção! Rápida digitação em AÇÃO\nSegunda linha formatada!"
+        styled_start = tb.index("insert")
+        self._simulate_fast_typing(styled_phrase)
+        styled_end = tb.index("insert")
+
+        # Verifica TODOS os caracteres do trecho digitado rapidamente (nenhum pode perder B/I/U/S!)
+        expected_comp = f"{TAG_COMP_PREFIX}{DEFAULT_FONT_FAMILY}::{DEFAULT_FONT_SIZE}::1::1"
+        cur = styled_start
+        checked = 0
+        while tb.compare(cur, "<", styled_end):
+            tags = set(tb.tag_names(cur))
+            ch = tb.get(cur)
+            self.assertIn(TAG_BOLD, tags, f"Perdeu Negrito no char {ch!r} em {cur}")
+            self.assertIn(TAG_ITALIC, tags, f"Perdeu Itálico no char {ch!r} em {cur}")
+            self.assertIn(TAG_UNDERLINE, tags, f"Perdeu Sublinhado no char {ch!r} em {cur}")
+            self.assertIn(TAG_OVERSTRIKE, tags, f"Perdeu Riscado no char {ch!r} em {cur}")
+            self.assertIn(expected_comp, tags, f"Perdeu fonte composta no char {ch!r} em {cur}")
+            cur = tb.index(f"{cur} + 1c")
+            checked += 1
+        self.assertEqual(checked, len(styled_phrase))
+
+        # 3. Desativa B e S, mantém I e U ativos, e continua digitando rápido:
+        #    os novos caracteres NÃO podem herdar B ou S, e DEVEM manter I e U!
+        self.ctrl.toggle_bold()
+        self.ctrl.toggle_overstrike()
+        self.assertFalse(self.ctrl.typing_bold)
+        self.assertTrue(self.ctrl.typing_italic)
+        self.assertTrue(self.ctrl.typing_underline)
+        self.assertFalse(self.ctrl.typing_overstrike)
+
+        iu_phrase = " apenas italico e sublinhado"
+        iu_start = tb.index("insert")
+        self._simulate_fast_typing(iu_phrase)
+        iu_end = tb.index("insert")
+
+        expected_iu_comp = f"{TAG_COMP_PREFIX}{DEFAULT_FONT_FAMILY}::{DEFAULT_FONT_SIZE}::0::1"
+        cur = iu_start
+        while tb.compare(cur, "<", iu_end):
+            tags = set(tb.tag_names(cur))
+            ch = tb.get(cur)
+            self.assertNotIn(TAG_BOLD, tags, f"Herdou Negrito indevidamente em {ch!r} ({cur})")
+            self.assertNotIn(TAG_OVERSTRIKE, tags, f"Herdou Riscado indevidamente em {ch!r} ({cur})")
+            self.assertIn(TAG_ITALIC, tags, f"Perdeu Itálico em {ch!r} ({cur})")
+            self.assertIn(TAG_UNDERLINE, tags, f"Perdeu Sublinhado em {ch!r} ({cur})")
+            self.assertIn(expected_iu_comp, tags, f"Fonte composta errada em {ch!r} ({cur})")
+            cur = tb.index(f"{cur} + 1c")
+
+        # 4. Desativa I e U também e digita rápido -> volta a texto normal sem herdar nada
+        self.ctrl.toggle_italic()
+        self.ctrl.toggle_underline()
+        plain_start = tb.index("insert")
+        self._simulate_fast_typing(" texto limpo final")
+        plain_end = tb.index("insert")
+
+        cur = plain_start
+        while tb.compare(cur, "<", plain_end):
+            tags = set(tb.tag_names(cur))
+            self.assertNotIn(TAG_BOLD, tags)
+            self.assertNotIn(TAG_ITALIC, tags)
+            self.assertNotIn(TAG_UNDERLINE, tags)
+            self.assertNotIn(TAG_OVERSTRIKE, tags)
+            self.assertFalse(any(t.startswith(TAG_COMP_PREFIX) for t in tags))
+            cur = tb.index(f"{cur} + 1c")
+
+        # 5. Garante que o texto inicial antes da ativação permaneceu normal
+        self.assertNotIn(TAG_BOLD, tb.tag_names("1.0"))
+        self.assertNotIn(TAG_ITALIC, tb.tag_names("1.0"))
+
+    def test_fast_typing_replacing_selection_and_font_change_preserves_active_flags(self):
+        """
+        Substituir texto selecionado digitando rápido com B/U ativos e trocar fonte/tamanho
+        global sem seleção devem preservar os flags B/I/U/S ativos para a digitação.
+        """
+        tb = self.textbox._textbox
+        tb.insert("1.0", "Palavra antiga aqui")
+
+        # Seleciona "antiga" (1.8..1.14), ativa B e U, depois digita rápido substituindo
+        tb.tag_add("sel", "1.8", "1.14")
+        tb.mark_set("insert", "1.14")
+        self.ctrl.toggle_bold()
+        self.ctrl.toggle_underline()
+        # Digitação substitui a seleção mantendo B e U em cada letra
+        self._simulate_fast_typing("NOVA")
+
+        self.assertEqual(tb.get("1.0", "end-1c"), "Palavra NOVA aqui")
+        for col in range(8, 12):
+            tags = set(tb.tag_names(f"1.{col}"))
+            self.assertIn(TAG_BOLD, tags)
+            self.assertIn(TAG_UNDERLINE, tags)
+
+        # Sem seleção: ativa Itálico e Riscado, troca fonte/tamanho global e digita rápido
+        tb.tag_remove("sel", "1.0", "end")
+        tb.mark_set("insert", "end-1c")
+        self.ctrl.typing_bold = True
+        self.ctrl.typing_italic = True
+        self.ctrl.typing_underline = False
+        self.ctrl.typing_overstrike = True
+        self.ctrl.apply_font_family("Arial")
+        self.ctrl.apply_font_size("18")
+
+        self.assertTrue(self.ctrl.typing_bold)
+        self.assertTrue(self.ctrl.typing_italic)
+        self.assertTrue(self.ctrl.typing_overstrike)
+
+        start_tail = tb.index("insert")
+        self._simulate_fast_typing(" fim rapido")
+        end_tail = tb.index("insert")
+        cur = start_tail
+        while tb.compare(cur, "<", end_tail):
+            tags = set(tb.tag_names(cur))
+            self.assertIn(TAG_BOLD, tags)
+            self.assertIn(TAG_ITALIC, tags)
+            self.assertIn(TAG_OVERSTRIKE, tags)
+            self.assertIn(f"{TAG_COMP_PREFIX}Arial::18::1::1", tags)
+            cur = tb.index(f"{cur} + 1c")
+
 
 class TestRichTextUIIntegration(unittest.TestCase):
     def setUp(self):

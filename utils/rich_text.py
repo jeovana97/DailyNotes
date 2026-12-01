@@ -107,7 +107,6 @@ class RichTextController:
 
         self._font_cache: Dict[Tuple[str, int, bool, bool, float], tkfont.Font] = {}
         self._configured_comp_tags: Dict[str, Tuple[str, int, bool, bool, float]] = {}
-        self._pre_key_index: Optional[str] = None
         self._suppress_sync = False
         self._last_btn_states: Dict[int, bool] = {}
 
@@ -117,6 +116,7 @@ class RichTextController:
             self.tb.configure(exportselection=False)
         except Exception:
             pass
+        self._install_insert_hook()
         self._bind_events()
 
     def attach_toolbar_widgets(
@@ -145,8 +145,55 @@ class RichTextController:
         except Exception:
             pass
 
+    def _install_insert_hook(self):
+        """
+        Instala um hook leve em Tcl puro no comando do tk.Text para interceptar
+        inserções interativas de digitação (`$w insert insert $chars` vindas de
+        `tk::TextInsert`: letras rápidas com key rollover, Shift, AltGr, acentos/dead-keys,
+        auto-repeat, Enter, Tab, IME e substituição de seleção).
+
+        Como o hook captura o índice exatamente antes e imediatamente depois de cada
+        inserção interativa — de forma síncrona e atômica no Tcl — a formatação B/I/U/S
+        nunca é perdida mesmo em digitação muito rápida. Inserções programáticas
+        (ex.: `tb.insert("1.0", ...)` ao carregar notas, colar ou Undo/Redo) não usam
+        `insert` como índice literal e passam sem custo nem interferência.
+        """
+        self.tb._rt_active_controller = self
+        if getattr(self.tb, "_rt_insert_hook_installed", False):
+            return
+
+        try:
+            w = self.tb._w
+            orig = f"{w}_rt_orig"
+
+            def _dispatch_user_insert(pre_idx: str, post_idx: str):
+                ctrl = getattr(self.tb, "_rt_active_controller", None)
+                if ctrl is not None:
+                    ctrl._on_user_insert(pre_idx, post_idx)
+
+            cb_name = self.tb.register(_dispatch_user_insert)
+            self.tb.tk.call("rename", w, orig)
+            self.tb.tk.eval(
+                f"""
+proc {w} {{cmd args}} {{
+    if {{$cmd eq "insert" && [llength $args] == 2 && [lindex $args 0] eq "insert"}} {{
+        set _pre [{orig} index insert]
+        set _res [{orig} insert {{*}}$args]
+        set _post [{orig} index insert]
+        catch {{{cb_name} $_pre $_post}}
+        return $_res
+    }}
+    return [{orig} $cmd {{*}}$args]
+}}
+"""
+            )
+            self.tb._rt_insert_hook_installed = True
+            self.tb._rt_orig_cmd = orig
+            self.tb._rt_cb_name = cb_name
+        except Exception:
+            pass
+
     def _bind_events(self):
-        self.tb.bind("<KeyPress>", self._on_key_press, add="+")
         self.tb.bind("<KeyRelease>", self._on_key_release, add="+")
         self.tb.bind("<ButtonRelease-1>", lambda _e: self.sync_toolbar_state(), add="+")
 
@@ -418,10 +465,7 @@ class RichTextController:
             setattr(self, typing_attr, not getattr(self, typing_attr))
 
         self._update_button_highlights()
-        try:
-            self.ctk_textbox.focus_set()
-        except Exception:
-            pass
+        self._refocus_textbox()
 
     def apply_font_family(self, family: str):
         if not self._is_editable() or not family:
@@ -434,14 +478,30 @@ class RichTextController:
             if family != self.base_family:
                 self.tb.tag_add(f"{TAG_FAMILY_PREFIX}{family}", start, end)
             self._recompute_composite_fonts(start, end)
+            record_history_after_action(self.ctk_textbox)
+            self._notify_changed()
+            self.sync_toolbar_state()
         else:
+            # Preserva os estilos B/I/U/S já ativados para digitação contínua
+            saved_flags = (
+                self.typing_bold,
+                self.typing_italic,
+                self.typing_underline,
+                self.typing_overstrike,
+            )
             self.base_family = family
             self._apply_base_font()
             self._recompute_composite_fonts("1.0", "end-1c")
-
-        record_history_after_action(self.ctk_textbox)
-        self._notify_changed()
-        self.sync_toolbar_state()
+            record_history_after_action(self.ctk_textbox)
+            self._notify_changed()
+            self.sync_toolbar_state()
+            (
+                self.typing_bold,
+                self.typing_italic,
+                self.typing_underline,
+                self.typing_overstrike,
+            ) = saved_flags
+            self._update_button_highlights()
         self._refocus_textbox()
 
     def apply_font_size(self, size_val: Any):
@@ -460,14 +520,30 @@ class RichTextController:
             if size != self.base_size:
                 self.tb.tag_add(f"{TAG_SIZE_PREFIX}{size}", start, end)
             self._recompute_composite_fonts(start, end)
+            record_history_after_action(self.ctk_textbox)
+            self._notify_changed()
+            self.sync_toolbar_state()
         else:
+            # Preserva os estilos B/I/U/S já ativados para digitação contínua
+            saved_flags = (
+                self.typing_bold,
+                self.typing_italic,
+                self.typing_underline,
+                self.typing_overstrike,
+            )
             self.base_size = size
             self._apply_base_font()
             self._recompute_composite_fonts("1.0", "end-1c")
-
-        record_history_after_action(self.ctk_textbox)
-        self._notify_changed()
-        self.sync_toolbar_state()
+            record_history_after_action(self.ctk_textbox)
+            self._notify_changed()
+            self.sync_toolbar_state()
+            (
+                self.typing_bold,
+                self.typing_italic,
+                self.typing_underline,
+                self.typing_overstrike,
+            ) = saved_flags
+            self._update_button_highlights()
         self._refocus_textbox()
 
     def _refocus_textbox(self):
@@ -483,64 +559,101 @@ class RichTextController:
     # Digitação Contínua & Sincronização Visual
     # =========================================================================
 
-    def _on_key_press(self, event):
+    def _on_user_insert(self, pre: str, post: str):
+        """
+        Executado atomicamente a cada inserção interativa de texto em 'insert'.
+        Aplica/remove B/I/U/S e atualiza a tag composta em O(1), sem depender de
+        <KeyRelease> e imune a digitação rápida (key rollover), Shift, acentos ou auto-repeat.
+        """
         if not self._is_editable():
             return
-        if event.state & 0x4:
-            self._pre_key_index = None
-            return
-        if event.char and (event.char.isprintable() or event.char in ("\r", "\n", "\t")):
-            try:
-                self._pre_key_index = self.tb.index("insert")
-            except Exception:
-                self._pre_key_index = None
-        else:
-            self._pre_key_index = None
+        try:
+            if _idx_to_tuple(pre) >= _idx_to_tuple(post):
+                return
+
+            tb = self.tb
+            # Inspeciona as tags herdadas no ponto inserido (1 chamada O(1))
+            tags_here = tb.tag_names(pre)
+
+            if self.typing_bold:
+                tb.tag_add(TAG_BOLD, pre, post)
+            elif TAG_BOLD in tags_here:
+                tb.tag_remove(TAG_BOLD, pre, post)
+
+            if self.typing_italic:
+                tb.tag_add(TAG_ITALIC, pre, post)
+            elif TAG_ITALIC in tags_here:
+                tb.tag_remove(TAG_ITALIC, pre, post)
+
+            if self.typing_underline:
+                tb.tag_add(TAG_UNDERLINE, pre, post)
+            elif TAG_UNDERLINE in tags_here:
+                tb.tag_remove(TAG_UNDERLINE, pre, post)
+
+            if self.typing_overstrike:
+                tb.tag_add(TAG_OVERSTRIKE, pre, post)
+            elif TAG_OVERSTRIKE in tags_here:
+                tb.tag_remove(TAG_OVERSTRIKE, pre, post)
+
+            fam = self.base_family
+            sz = self.base_size
+            inherited_comp: List[str] = []
+            for t in tags_here:
+                if t.startswith(TAG_COMP_PREFIX):
+                    inherited_comp.append(t)
+                elif t.startswith(TAG_FAMILY_PREFIX):
+                    fam = t[len(TAG_FAMILY_PREFIX):]
+                elif t.startswith(TAG_SIZE_PREFIX):
+                    try:
+                        sz = int(t[len(TAG_SIZE_PREFIX):])
+                    except ValueError:
+                        pass
+
+            needs_comp = (
+                fam != self.base_family
+                or sz != self.base_size
+                or self.typing_bold
+                or self.typing_italic
+            )
+            desired_comp = (
+                f"{TAG_COMP_PREFIX}{fam}::{sz}::{1 if self.typing_bold else 0}::{1 if self.typing_italic else 0}"
+                if needs_comp
+                else None
+            )
+
+            for old_comp in inherited_comp:
+                if old_comp != desired_comp:
+                    tb.tag_remove(old_comp, pre, post)
+
+            if desired_comp is not None:
+                scaling = round(self._get_widget_scaling(), 3)
+                font_sig = (fam, sz, self.typing_bold, self.typing_italic, scaling)
+                if self._configured_comp_tags.get(desired_comp) != font_sig:
+                    tb.tag_configure(
+                        desired_comp,
+                        font=self._get_tk_font(fam, sz, self.typing_bold, self.typing_italic),
+                    )
+                    self._configured_comp_tags[desired_comp] = font_sig
+                    try:
+                        tb.tag_raise(desired_comp)
+                        for top_tag in (
+                            TAG_UNDERLINE,
+                            TAG_OVERSTRIKE,
+                            "search_highlight",
+                            "search_highlight_current",
+                            "sel",
+                        ):
+                            tb.tag_raise(top_tag)
+                    except Exception:
+                        pass
+                tb.tag_add(desired_comp, pre, post)
+        except Exception:
+            pass
 
     def _on_key_release(self, event):
         if not self._is_editable():
             return
-        if self._pre_key_index is not None:
-            pre = self._pre_key_index
-            self._pre_key_index = None
-            try:
-                post = self.tb.index("insert")
-                if _idx_to_tuple(pre) < _idx_to_tuple(post):
-                    any_active = (
-                        self.typing_bold
-                        or self.typing_italic
-                        or self.typing_underline
-                        or self.typing_overstrike
-                    )
-                    if self.typing_bold:
-                        self.tb.tag_add(TAG_BOLD, pre, post)
-                    else:
-                        self.tb.tag_remove(TAG_BOLD, pre, post)
-
-                    if self.typing_italic:
-                        self.tb.tag_add(TAG_ITALIC, pre, post)
-                    else:
-                        self.tb.tag_remove(TAG_ITALIC, pre, post)
-
-                    if self.typing_underline:
-                        self.tb.tag_add(TAG_UNDERLINE, pre, post)
-                    else:
-                        self.tb.tag_remove(TAG_UNDERLINE, pre, post)
-
-                    if self.typing_overstrike:
-                        self.tb.tag_add(TAG_OVERSTRIKE, pre, post)
-                    else:
-                        self.tb.tag_remove(TAG_OVERSTRIKE, pre, post)
-
-                    # Só recalcula se houver estilo ativo ou tag composta herdada no caractere digitado
-                    if any_active or any(
-                        t.startswith((TAG_COMP_PREFIX, TAG_FAMILY_PREFIX, TAG_SIZE_PREFIX))
-                        for t in self.tb.tag_names(pre)
-                    ):
-                        self._recompute_composite_fonts(pre, post)
-            except Exception:
-                pass
-        elif event.keysym in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next"):
+        if event.keysym in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next"):
             self.sync_toolbar_state()
 
     def sync_toolbar_state(self):

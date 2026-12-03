@@ -7,11 +7,12 @@ import customtkinter as ctk
 import config
 from models.user import User
 from services.diary_service import DiaryService
+from services.note_service import NoteService
 from services.search_service import SearchService
 from services.authentication_service import AuthenticationService
 from services.backup_service import BackupService
 from utils.date_utils import format_date_br, parse_date_input
-from views.components.dialogs import show_message, DiaryNoteReaderDialog
+from views.components.dialogs import show_message, DiaryNoteReaderDialog, FolderNoteReaderDialog
 
 
 class SearchView(ctk.CTkFrame):
@@ -36,6 +37,7 @@ class SearchView(ctk.CTkFrame):
         on_open_diary_date: Callable[[str, Optional[int]], None],
         diary_service: Optional[DiaryService] = None,
         on_open_folder_note: Optional[Callable[[Optional[int], Optional[int]], None]] = None,
+        note_service: Optional[NoteService] = None,
     ):
         super().__init__(master, fg_color="transparent")
         self.current_user = current_user
@@ -44,6 +46,7 @@ class SearchView(ctk.CTkFrame):
         self.backup_service = backup_service
         self.on_open_diary_date = on_open_diary_date
         self.diary_service = diary_service or DiaryService(db_path=self.search_service.db_path)
+        self.note_service = note_service or NoteService(db_path=self.search_service.db_path)
         self.on_open_folder_note = on_open_folder_note
 
         self.results: List[Dict[str, Any]] = []
@@ -482,7 +485,7 @@ class SearchView(ctk.CTkFrame):
 
         btn_bg = palette["secondary"] if is_note else palette["primary"]
         btn_hover = palette["secondary_hover"] if is_note else palette["primary_hover"]
-        btn_text = "📂 Abrir na Pasta" if is_note else "📖 Abrir Anotação (Leitura)"
+        btn_text = "📖 Abrir Nota (Leitura)" if is_note else "📖 Abrir Anotação (Leitura)"
 
         btn_open = tk.Button(
             header_row,
@@ -682,23 +685,48 @@ class SearchView(ctk.CTkFrame):
             self._render_results(initial_limit=keep_count)
 
     def _open_item(self, item: Dict[str, Any]):
-        """Abre um resultado do Diário ou de Pastas & Arquivos conforme sua origem."""
+        """Abre um resultado do Diário ou de Pastas & Arquivos sempre em modo Somente Leitura."""
         if item.get("source_type") == "note":
-            if self.on_open_folder_note is not None:
-                query = self.entry_query.get().strip()
-                try:
-                    self.on_open_folder_note(item.get("folder_id"), item.get("note_id"), highlight_query=query)
-                except TypeError:
-                    self.on_open_folder_note(item.get("folder_id"), item.get("note_id"))
-            else:
-                show_message(
-                    self,
-                    "Nota em Pasta",
-                    f"Nota: {item.get('title')}\nPasta: {item.get('folder_path')}",
-                    kind="info",
-                )
+            self._open_note_result(item)
         else:
             self._open_result(item["entry_date"], item["user_id"], item)
+
+    def _open_note_result(self, item: Dict[str, Any]):
+        """Abre uma nota de Pastas & Arquivos em janela dedicada Somente Leitura, com opção de editar."""
+        note_id = item.get("note_id")
+        user_id = item.get("user_id")
+        if note_id is None or user_id is None:
+            show_message(self, "Aviso", "A nota selecionada não foi encontrada.", kind="warning")
+            return
+
+        if self._reader_dialog is not None and self._reader_dialog.winfo_exists():
+            if not self._reader_dialog._confirm_can_close():
+                return
+            self._reader_dialog.destroy()
+
+        author_str = None
+        if item.get("full_name"):
+            author_str = f"{item.get('full_name')} (@{item.get('username')})"
+        elif self.current_user:
+            author_str = f"{self.current_user.full_name} (@{self.current_user.username})"
+
+        query = self.entry_query.get().strip()
+        can_jump_to_folder = (
+            self.on_open_folder_note is not None
+            and self.current_user is not None
+            and user_id == self.current_user.id
+        )
+        self._reader_dialog = FolderNoteReaderDialog(
+            parent=self,
+            note_service=self.note_service,
+            user_id=user_id,
+            note_id=note_id,
+            folder_path=item.get("folder_path", "Raiz (Sem pasta)"),
+            author_label=author_str,
+            highlight_query=query,
+            on_note_saved=self.execute_search,
+            on_open_in_folder=self.on_open_folder_note if can_jump_to_folder else None,
+        )
 
     def _open_result(self, date_iso: str, user_id: int, item: Optional[Dict[str, Any]] = None):
         """Abre a anotação em uma janela exclusiva para leitura, com opção de editar."""

@@ -243,6 +243,120 @@ class TestSearchService(unittest.TestCase):
         self.assertIn("diaries_fts_trigram", tbl_names)
         self.assertIn("notes_fts_trigram", tbl_names)
 
+    def test_search_view_opens_folder_note_in_readonly_reader_like_diary(self):
+        """
+        Garante que abrir uma nota de Pastas & Arquivos nos resultados da Pesquisa Avançada
+        exibe a nota em modo Somente Leitura (mesmo comportamento das notas do Diário),
+        com destaque F3, Ctrl+F, edição sob demanda e botão opcional 'Abrir na Pasta'.
+        """
+        import customtkinter as ctk
+        from services.backup_service import BackupService
+        from services.note_service import NoteService
+        from views.components.dialogs import FolderNoteReaderDialog
+        from views.search_view import SearchView
+
+        note_svc = NoteService(db_path=self.db_path)
+        backup_svc = BackupService(db_path=self.db_path)
+
+        f_fiscal = note_svc.create_folder(self.user1.id, "Fiscal")
+        f_nfe = note_svc.create_folder(self.user1.id, "NFe", parent_id=f_fiscal.id)
+        saved_note = note_svc.save_note(
+            user_id=self.user1.id,
+            title="Erro XML 502",
+            content="Primeiro timeout na SEFAZ.\nSegundo TIMEOUT ao consultar recibo.",
+            folder_id=f_nfe.id,
+        )
+
+        folder_jumps = []
+
+        def _on_jump_folder(folder_id, note_id, highlight_query=None):
+            folder_jumps.append((folder_id, note_id, highlight_query))
+
+        root = ctk.CTk()
+        root.withdraw()
+        try:
+            view = SearchView(
+                root,
+                current_user=self.user1,
+                search_service=self.search_service,
+                auth_service=self.auth_service,
+                backup_service=backup_svc,
+                on_open_diary_date=lambda *_a: None,
+                diary_service=self.diary_service,
+                on_open_folder_note=_on_jump_folder,
+                note_service=note_svc,
+            )
+            view.pack(fill="both", expand=True)
+            root.update()
+
+            view.entry_query.insert(0, "timeout")
+            view.combo_scope.set("Pastas e Arquivos")
+            view.execute_search()
+            root.update()
+
+            self.assertEqual(len(view.results), 1)
+            item = view.results[0]
+            self.assertEqual(item["source_type"], "note")
+            self.assertEqual(item["note_id"], saved_note.id)
+
+            # Ao abrir o resultado da pesquisa, abre em modo Somente Leitura sem sair da Pesquisa Avançada
+            view._open_item(item)
+            root.update()
+
+            self.assertEqual(folder_jumps, [])
+            dlg = view._reader_dialog
+            self.assertIsInstance(dlg, FolderNoteReaderDialog)
+            self.assertFalse(dlg.is_editing)
+            self.assertEqual(dlg.txt_content.cget("state"), "disabled")
+            self.assertEqual(dlg.lbl_mode_badge.cget("text"), "🔒 Somente Leitura")
+            self.assertIn("Erro XML 502", dlg.lbl_date_title.cget("text"))
+            self.assertIn("Fiscal / NFe", dlg.lbl_meta.cget("text"))
+
+            # Destaque de busca e navegação F3 / Shift+F3 funcionando em modo leitura
+            self.assertEqual(len(dlg._search_matches), 2)
+            self.assertEqual(dlg._current_match_idx, 0)
+            dlg._next_search_match()
+            self.assertEqual(dlg._current_match_idx, 1)
+            dlg._prev_search_match()
+            self.assertEqual(dlg._current_match_idx, 0)
+
+            # Ctrl+F dentro da janela de leitura e Esc fechando apenas a barra de pesquisa (não a janela)
+            dlg.open_find_bar("SEFAZ")
+            root.update()
+            self.assertTrue(dlg.find_bar.is_open)
+            self.assertEqual(len(dlg.find_bar.matches), 1)
+            dlg._on_escape()
+            root.update()
+            self.assertFalse(dlg.find_bar.is_open)
+            self.assertTrue(dlg.winfo_exists())
+
+            # Edição explícita sob demanda salva a nota e retorna ao modo Somente Leitura
+            dlg._enable_edit_mode()
+            root.update()
+            self.assertTrue(dlg.is_editing)
+            self.assertEqual(dlg.txt_content.cget("state"), "normal")
+            dlg.txt_content.insert("end", "\nTerceiro timeout tratado.")
+            self.assertTrue(dlg.save_changes())
+            root.update()
+
+            self.assertFalse(dlg.is_editing)
+            self.assertEqual(dlg.txt_content.cget("state"), "disabled")
+            self.assertEqual(dlg.lbl_mode_badge.cget("text"), "🔒 Somente Leitura")
+            reloaded = note_svc.get_note(self.user1.id, saved_note.id)
+            self.assertEqual(reloaded.folder_id, f_nfe.id)
+            self.assertEqual(reloaded.title, "Erro XML 502")
+            self.assertIn("Terceiro timeout tratado.", reloaded.content)
+
+            # Botão opcional 'Abrir na Pasta' dentro do leitor fecha o modal e navega para a pasta
+            dlg._handle_open_in_folder()
+            root.update()
+            self.assertEqual(folder_jumps, [(f_nfe.id, saved_note.id, "timeout")])
+        finally:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
 
 if __name__ == "__main__":
     unittest.main()

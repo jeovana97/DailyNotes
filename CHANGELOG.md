@@ -7,6 +7,32 @@ e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/p
 
 ---
 
+## [1.9.0] - 2026-12-03
+### Added
+- **Pesquisa rápida dentro da nota (`Ctrl + F`):**
+  - Adicionado novo componente compacto de pesquisa interna (`views/components/in_note_find_bar.py` — `InNoteFindBar`) integrado ao **Diário do Dia**, **Notas & Pastas** e às janelas de leitura/edição (`DiaryNoteReaderDialog` e `FolderNoteReaderDialog`), com despacho global inteligente no `MainWindow` sem interferir na Pesquisa Avançada.
+  - Destaca visualmente em tempo real todas as ocorrências encontradas no texto (insensível a maiúsculas e acentuação), exibe o contador de resultados (`X/N`), permite navegar entre ocorrências anterior e próxima (`Enter`, `Shift+Enter`, `F3`, `Shift+F3` e botões) e fecha com `Esc` retornando o foco normalmente à edição da nota.
+- **Flag "Salvar usuário e senha" na tela de login:**
+  - Adicionada opção na tela de login (`views/login_view.py`) para memorizar as credenciais de acesso no dispositivo local utilizando criptografia nativa do Windows (**DPAPI** — `CryptProtectData`/`CryptUnprotectData`) persistida na tabela `saved_login_credentials` (`database/schema.py`, `database/migrations.py`, `services/authentication_service.py`).
+  - Os campos de usuário e senha são preenchidos automaticamente na abertura do aplicativo apenas quando a opção está marcada; ao desmarcá-la, os dados salvos são removidos imediatamente.
+- **Botão dedicado `📜 Histórico` para visualização cronológica somente leitura das tarefas:**
+  - Adicionado botão específico **`📜 Histórico`** em cada card da tela de **Agendamentos & Tarefas** (`views/schedules_view.py`) para abrir a nova janela dedicada `TaskHistoryDialog` (`views/components/task_dialogs.py`).
+  - Exibe o resumo da tarefa e todas as alterações e anotações anteriores em **ordem cronológica** (`#1`, `#2`, `#3`...) estritamente em modo **🔒 Somente visualização** (sem nenhuma opção de editar, incluir, alterar ou excluir registros), com suporte à seleção de texto e cópia individual (`📋 Copiar`) ou completa (`📋 Copiar Tudo`).
+
+### Changed
+- **Melhorias na tela de Agendamentos & Tarefas:**
+  - **Grid de todas as tarefas (`views/schedules_view.py`):** removido o painel lateral fixo para exibir o grid em **100% da largura** da tela, com ajuste dinâmico do tamanho e quebra de linha conforme o conteúdo da tarefa e exibição integral da **última anotação registrada** (`💬 Última anotação`) em cada card.
+  - **Nova tela de detalhes da tarefa (`TaskDetailDialog` em `views/components/task_dialogs.py`):** ao clicar em uma tarefa (ou em **`🔍 Detalhes`**), abre-se uma janela dedicada contendo as **Informações Gerais** estritamente em modo **🔒 Somente visualização** (sem permitir alterações nessa área), as **Opções de Edição e Ações** e o **Histórico e Andamento**.
+  - **Histórico da tarefa adaptativo e copiável (`SelectableAutoHeightText`):** ajustado o grid do histórico para recalcular dinamicamente a altura conforme o tamanho real do texto, permitindo selecionar trechos com mouse/`Ctrl+A`/`Ctrl+C`/menu direito e copiar rapidamente cada anotação (`📋 Copiar`).
+
+### Fixed
+- **Pesquisa Avançada abrindo notas de Pastas & Arquivos em modo somente leitura:**
+  - Criada a janela dedicada `FolderNoteReaderDialog` (`views/components/dialogs.py`) e atualizado o fluxo de abertura na Pesquisa Avançada (`views/search_view.py` e `views/main_window.py`) para que resultados de **Pastas e Arquivos** sejam abertos inicialmente em modo **🔒 Somente Leitura** (seguindo o mesmo comportamento das notas do Diário), mantendo destaque dos termos pesquisados, navegação `F3`/`Shift+F3`, atalho `Ctrl+F` e botões para habilitar edição ou abrir diretamente em Notas & Pastas.
+- **Corrigido o comportamento do atalho `Ctrl + Space` no editor:**
+  - Substituída a troca automática direta em `utils/editor_shortcuts.py` por um menu flutuante interativo (`_SuggestionsPopup`) exibindo a lista de possíveis palavras para substituição, permitindo navegar pelas sugestões e confirmar com **`Enter`** ou clique (ou cancelar com **`Esc`**), evitando substituições incorretas.
+
+---
+
 ## [1.8.2] - 2026-12-01
 ### Fixed
 - **Mantida a formatação de texto (`B`, `I`, `U`, `S`) durante digitação rápida:**

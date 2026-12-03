@@ -1,11 +1,14 @@
 import os
+import re
 import tkinter as tk
 import customtkinter as ctk
 from typing import Optional, Callable, Tuple
 import config
 from services.diary_service import DiaryService
+from services.note_service import NoteService
 from utils.date_utils import format_date_br, format_date_long_br
 from views.components.responsive_toolbar import ResponsiveToolbar
+from views.components.in_note_find_bar import InNoteFindBar
 from utils.window_utils import center_modal_on_parent
 from utils.syntax_highlighter import (
     convert_selection_case,
@@ -276,29 +279,67 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
     def __init__(
         self,
         parent,
-        diary_service: DiaryService,
-        user_id: int,
-        date_iso: str,
+        diary_service: Optional[DiaryService] = None,
+        user_id: int = 0,
+        date_iso: str = "",
         author_label: Optional[str] = None,
         highlight_query: Optional[str] = None,
         on_entry_saved: Optional[Callable[[], None]] = None,
         on_open_in_diary: Optional[Callable[[str, int], None]] = None,
+        note_service: Optional[NoteService] = None,
+        note_id: Optional[int] = None,
+        folder_path: Optional[str] = None,
+        on_open_in_folder: Optional[Callable[..., None]] = None,
     ):
         super().__init__(parent.winfo_toplevel())
         self.diary_service = diary_service
+        self.note_service = note_service
         self.user_id = user_id
         self.date_iso = date_iso
+        self.note_id = note_id
+        self.is_folder_note = (note_service is not None and note_id is not None)
         self.author_label = author_label
         self.highlight_query = (highlight_query or "").strip()
         self._search_matches = []
         self._current_match_idx = -1
         self.on_entry_saved = on_entry_saved
         self.on_open_in_diary = on_open_in_diary
+        self.on_open_in_folder = on_open_in_folder
 
-        self.date_br = format_date_br(self.date_iso)
-        self.date_long = format_date_long_br(self.date_iso)
+        self.entry = None
+        self.note_item = None
+        self.folder_path = folder_path or "Raiz (Sem pasta)"
 
-        self.title(f"Visualização de Anotação - {self.date_br}")
+        if self.is_folder_note:
+            self.note_item = self.note_service.get_note(self.user_id, self.note_id)
+            if self.note_item is not None:
+                self.note_title = self.note_item.title or "Sem título"
+                if not folder_path and self.note_item.folder_id is not None:
+                    pmap = self.note_service.get_folder_path_map(self.user_id)
+                    self.folder_path = pmap.get(self.note_item.folder_id, "Raiz (Sem pasta)")
+                self.original_content = self.note_item.content or ""
+                self.original_formatting = getattr(self.note_item, "formatting_json", "") or ""
+            else:
+                self.note_title = "Nota não encontrada"
+                self.original_content = ""
+                self.original_formatting = ""
+            self.date_br = self.note_title
+            self.date_long = self.note_title
+            self._window_title_read = f"Visualização de Nota - {self.note_title}"
+            self._window_title_edit = f"Editando Nota - {self.note_title}"
+            self._header_title_text = f"📄 {self.note_title}"
+        else:
+            self.date_br = format_date_br(self.date_iso)
+            self.date_long = format_date_long_br(self.date_iso)
+            self.note_title = self.date_br
+            self._window_title_read = f"Visualização de Anotação - {self.date_br}"
+            self._window_title_edit = f"Editando Anotação - {self.date_br}"
+            self._header_title_text = f"📅 {self.date_long}"
+            self.entry = self.diary_service.get_or_create_entry(self.user_id, self.date_iso)
+            self.original_content = self.entry.content or ""
+            self.original_formatting = getattr(self.entry, "formatting_json", "") or ""
+
+        self.title(self._window_title_read)
         self.geometry("820x600")
         self.minsize(640, 440)
         self.transient(parent.winfo_toplevel())
@@ -309,9 +350,6 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
 
         center_modal_on_parent(self, parent.winfo_toplevel(), 820, 600)
 
-        self.entry = self.diary_service.get_or_create_entry(self.user_id, self.date_iso)
-        self.original_content = self.entry.content or ""
-        self.original_formatting = getattr(self.entry, "formatting_json", "") or ""
         self.is_editing = False
         self.has_unsaved_changes = False
 
@@ -353,7 +391,7 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
 
         self.lbl_date_title = ctk.CTkLabel(
             header_top,
-            text=f"📅 {self.date_long}",
+            text=self._header_title_text,
             font=ctk.CTkFont(size=17, weight="bold"),
             text_color=config.COLORS["text_dark"],
             anchor="w",
@@ -448,7 +486,7 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         )
         self.btn_copy.pack(side="left", padx=6, pady=8)
 
-        if self.on_open_in_diary is not None:
+        if not self.is_folder_note and self.on_open_in_diary is not None:
             self.btn_open_diary = ctk.CTkButton(
                 self.toolbar,
                 text="📝 Abrir no Diário do Dia",
@@ -462,6 +500,20 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
                 command=self._handle_open_in_diary,
             )
             self.btn_open_diary.pack(side="left", padx=6, pady=8)
+        elif self.is_folder_note and self.on_open_in_folder is not None and self.note_item is not None:
+            self.btn_open_folder = ctk.CTkButton(
+                self.toolbar,
+                text="📂 Abrir na Pasta",
+                width=145,
+                height=34,
+                corner_radius=8,
+                font=ctk.CTkFont(size=12),
+                fg_color=config.COLORS["card_dark_alt"],
+                hover_color=config.COLORS["secondary"],
+                text_color=config.COLORS["button_text"],
+                command=self._handle_open_in_folder,
+            )
+            self.btn_open_folder.pack(side="left", padx=6, pady=8)
 
         self.btn_close = ctk.CTkButton(
             self.toolbar,
@@ -691,6 +743,12 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             maxundo=-1,
         )
         self.txt_content.pack(fill="both", expand=True, padx=14, pady=(6, 14))
+        self.find_bar = InNoteFindBar(
+            self.text_card,
+            textbox=self.txt_content,
+            pack_before_widget=self.txt_content,
+            padx=12,
+        )
         self.txt_content.bind("<KeyRelease>", self._on_text_modified)
         enable_undo_redo(self.txt_content, on_change_callback=self._on_text_modified)
         configure_syntax_tags(self.txt_content._textbox)
@@ -767,17 +825,44 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             command=self._next_search_match,
         )
 
-        # Vincula F3 / Shift+F3 para navegar entre ocorrências da palavra-chave
+        # Vincula Ctrl+F, F3 / Shift+F3 e Esc para pesquisa e navegação dentro da nota
+        self.bind("<Control-f>", self._on_ctrl_f)
+        self.bind("<Control-F>", self._on_ctrl_f)
+        self.txt_content.bind("<Control-f>", self._on_ctrl_f)
+        self.txt_content.bind("<Control-F>", self._on_ctrl_f)
+        self.txt_content._textbox.bind("<Control-f>", self._on_ctrl_f)
+        self.txt_content._textbox.bind("<Control-F>", self._on_ctrl_f)
         self.bind("<F3>", lambda e: (self._next_search_match(), "break")[1])
         self.bind("<Shift-F3>", lambda e: (self._prev_search_match(), "break")[1])
         self.txt_content._textbox.bind("<F3>", lambda e: (self._next_search_match(), "break")[1])
         self.txt_content._textbox.bind("<Shift-F3>", lambda e: (self._prev_search_match(), "break")[1])
+        self.bind("<Escape>", self._on_escape_key, add="+")
+        self.txt_content._textbox.bind("<Escape>", self._on_escape_key, add="+")
+
+    def open_find_bar(self, initial_query: Optional[str] = None):
+        if hasattr(self, "find_bar") and self.find_bar.winfo_exists():
+            self.find_bar.open(initial_query=initial_query)
+
+    def _on_ctrl_f(self, _event=None):
+        self.open_find_bar()
+        return "break"
+
+    def _on_escape_key(self, _event=None):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.close(restore_focus=True)
+            return "break"
+        return None
 
     def _get_spell_service_lazy(self):
         if self._spell_service is None:
             try:
                 from services.spellcheck_service import WindowsSpellCheckService
-                self._spell_service = WindowsSpellCheckService(db_path=self.diary_service.db_path)
+                svc_db = (
+                    self.note_service.db_path
+                    if self.is_folder_note and self.note_service is not None
+                    else (self.diary_service.db_path if self.diary_service is not None else None)
+                )
+                self._spell_service = WindowsSpellCheckService(db_path=svc_db)
             except Exception:
                 self._spell_service = None
         return self._spell_service
@@ -788,11 +873,19 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         self.lbl_counts.configure(text=f"{words} palavras | {chars:,} caracteres")
 
         parts = []
+        if self.is_folder_note:
+            parts.append(f"📂 Pasta: {self.folder_path}")
         if self.author_label:
             parts.append(f"👤 {self.author_label}")
-        if self.entry and self.entry.updated_at:
-            parts.append(f"🕒 Última alteração: {self.entry.updated_at}")
-        self.lbl_meta.configure(text="   •   ".join(parts) if parts else "Anotação do diário")
+        updated_at = (
+            self.note_item.updated_at
+            if self.is_folder_note and self.note_item is not None
+            else (self.entry.updated_at if self.entry is not None else "")
+        )
+        if updated_at:
+            parts.append(f"🕒 Última alteração: {updated_at}")
+        fallback_label = "Nota em Pasta & Arquivos" if self.is_folder_note else "Anotação do diário"
+        self.lbl_meta.configure(text="   •   ".join(parts) if parts else fallback_label)
 
     def _load_content_into_viewer(self):
         self.txt_content.configure(state="normal")
@@ -867,8 +960,18 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         try:
             import tempfile
             import subprocess
-            temp_file = os.path.join(tempfile.gettempdir(), f"nota_{self.date_br.replace('/', '_')}.txt")
-            header = f"DIÁRIO DE ANOTAÇÕES - {self.date_br}\n" + ("=" * 50) + "\n\n"
+            if self.is_folder_note:
+                safe_name = re.sub(r'[\\/*?:"<>|]', "_", self.note_title).strip() or "nota"
+                temp_file = os.path.join(tempfile.gettempdir(), f"{safe_name}.txt")
+                header = (
+                    f"NOTA: {self.note_title}\n"
+                    f"Pasta: {self.folder_path}\n"
+                    + ("=" * 50)
+                    + "\n\n"
+                )
+            else:
+                temp_file = os.path.join(tempfile.gettempdir(), f"nota_{self.date_br.replace('/', '_')}.txt")
+                header = f"DIÁRIO DE ANOTAÇÕES - {self.date_br}\n" + ("=" * 50) + "\n\n"
             with open(temp_file, "w", encoding="utf-8") as f:
                 f.write(header + content)
             if os.name == "nt":
@@ -940,6 +1043,9 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
                 self.btn_next_match.pack_forget()
 
     def _next_search_match(self):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.next_match()
+            return
         if not self.highlight_query:
             return
         if not self._search_matches or self.is_editing:
@@ -953,6 +1059,9 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         self._update_match_indicator()
 
     def _prev_search_match(self):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.prev_match()
+            return
         if not self.highlight_query:
             return
         if not self._search_matches or self.is_editing:
@@ -967,12 +1076,15 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
 
     def _enable_edit_mode(self):
         """Ativa o modo de edição na própria janela."""
+        if self.is_folder_note and self.note_item is None:
+            show_message(self, "Aviso", "A nota selecionada não foi encontrada.", kind="warning")
+            return
         self.is_editing = True
         self.txt_content.configure(state="normal")
         clear_search_highlights(self.txt_content)
         reset_undo_stack(self.txt_content)
 
-        self.title(f"Editando Anotação - {self.date_br}")
+        self.title(self._window_title_edit)
         self.lbl_mode_badge.configure(
             text="✏️ Modo de Edição",
             fg_color=config.COLORS["primary"],
@@ -1005,7 +1117,7 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
 
         self.is_editing = False
         self.has_unsaved_changes = False
-        self.title(f"Visualização de Anotação - {self.date_br}")
+        self.title(self._window_title_read)
         self.lbl_mode_badge.configure(
             text="🔒 Somente Leitura",
             fg_color=config.COLORS["card_dark_alt"],
@@ -1025,6 +1137,8 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
     def _on_text_modified(self, event=None):
         if not self.is_editing:
             return
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.refresh_if_open()
         current_text = self.txt_content.get("1.0", "end-1c")
         current_fmt = self.rich_text.serialize() if hasattr(self, "rich_text") else ""
         self._update_meta_and_counts(current_text)
@@ -1050,26 +1164,45 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         new_content = self.txt_content.get("1.0", "end-1c")
         fmt_json = self.rich_text.serialize() if hasattr(self, "rich_text") else ""
         try:
-            saved_entry = self.diary_service.save_entry(
-                self.user_id,
-                self.date_iso,
-                new_content,
-                formatting_json=fmt_json,
-            )
-            self.entry = saved_entry
-            self.original_content = saved_entry.content or ""
-            self.original_formatting = getattr(saved_entry, "formatting_json", "") or ""
+            if self.is_folder_note:
+                if self.note_item is None or self.note_service is None:
+                    raise ValueError("Nota não encontrada para atualização.")
+                saved_note = self.note_service.save_note(
+                    user_id=self.user_id,
+                    title=self.note_item.title,
+                    content=new_content,
+                    folder_id=self.note_item.folder_id,
+                    note_id=self.note_item.id,
+                    formatting_json=fmt_json,
+                )
+                self.note_item = saved_note
+                self.original_content = saved_note.content or ""
+                self.original_formatting = getattr(saved_note, "formatting_json", "") or ""
+                updated_ts = saved_note.updated_at or ""
+            else:
+                saved_entry = self.diary_service.save_entry(
+                    self.user_id,
+                    self.date_iso,
+                    new_content,
+                    formatting_json=fmt_json,
+                )
+                self.entry = saved_entry
+                self.original_content = saved_entry.content or ""
+                self.original_formatting = getattr(saved_entry, "formatting_json", "") or ""
+                updated_ts = saved_entry.updated_at or ""
+
             self.has_unsaved_changes = False
             self.is_editing = False
 
-            self.title(f"Visualização de Anotação - {self.date_br}")
+            self.title(self._window_title_read)
             self.lbl_mode_badge.configure(
                 text="🔒 Somente Leitura",
                 fg_color=config.COLORS["card_dark_alt"],
                 text_color=config.COLORS["text_dark"],
             )
+            time_part = updated_ts.split(" ")[-1] if updated_ts else ""
             self.lbl_status.configure(
-                text=f"🟢 Alterações salvas com sucesso às {saved_entry.updated_at.split(' ')[-1]}",
+                text=f"🟢 Alterações salvas com sucesso às {time_part}" if time_part else "🟢 Alterações salvas com sucesso",
                 text_color=config.COLORS["success"],
             )
 
@@ -1115,15 +1248,68 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         if cb:
             cb(d_iso, u_id)
 
+    def _handle_open_in_folder(self):
+        if not self._confirm_can_close():
+            return
+        cb = self.on_open_in_folder
+        folder_id = self.note_item.folder_id if self.note_item is not None else None
+        note_id = self.note_item.id if self.note_item is not None else self.note_id
+        query = self.highlight_query
+        self.destroy()
+        if cb:
+            try:
+                cb(folder_id, note_id, highlight_query=query)
+            except TypeError:
+                cb(folder_id, note_id)
+
     def _on_ctrl_s(self):
         if self.is_editing:
             self.save_changes()
         return "break"
 
     def _on_escape(self):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.close(restore_focus=True)
+            return "break"
         self._on_close()
+        return "break"
 
     def _on_close(self):
         if not self._confirm_can_close():
             return
         self.destroy()
+
+
+class FolderNoteReaderDialog(DiaryNoteReaderDialog):
+    """
+    Janela dedicada para visualização de notas de Pastas & Arquivos em modo
+    Somente Leitura (mesmo comportamento do leitor do Diário na Pesquisa Avançada),
+    com destaque de busca (F3 / Shift+F3 / Ctrl+F) e opção explícita de edição.
+    """
+
+    def __init__(
+        self,
+        parent,
+        note_service: NoteService,
+        user_id: int,
+        note_id: int,
+        folder_path: Optional[str] = None,
+        author_label: Optional[str] = None,
+        highlight_query: Optional[str] = None,
+        on_note_saved: Optional[Callable[[], None]] = None,
+        on_open_in_folder: Optional[Callable[..., None]] = None,
+    ):
+        super().__init__(
+            parent=parent,
+            diary_service=None,
+            user_id=user_id,
+            date_iso="",
+            author_label=author_label,
+            highlight_query=highlight_query,
+            on_entry_saved=on_note_saved,
+            on_open_in_diary=None,
+            note_service=note_service,
+            note_id=note_id,
+            folder_path=folder_path,
+            on_open_in_folder=on_open_in_folder,
+        )

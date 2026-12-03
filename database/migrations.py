@@ -18,6 +18,7 @@ from .schema import (
     CREATE_CUSTOM_DICTIONARY_TABLE,
     CREATE_IMPORT_HISTORY_TABLE,
     CREATE_BACKUP_SETTINGS_TABLE,
+    CREATE_LOGIN_CREDENTIALS_TABLE,
     CREATE_SCHEDULES_TABLE,
     CREATE_SCHEDULES_INDEXES,
     CREATE_TAREFAS_TABLE,
@@ -184,6 +185,7 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute(CREATE_CUSTOM_DICTIONARY_TABLE)
             conn.execute(CREATE_IMPORT_HISTORY_TABLE)
             conn.execute(CREATE_BACKUP_SETTINGS_TABLE)
+            conn.execute(CREATE_LOGIN_CREDENTIALS_TABLE)
             conn.execute(CREATE_SCHEDULES_TABLE)
             conn.execute(CREATE_TAREFAS_TABLE)
             conn.execute(CREATE_HISTORICO_TAREFAS_TABLE)

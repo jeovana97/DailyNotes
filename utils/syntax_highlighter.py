@@ -882,12 +882,44 @@ def _normalize_with_map(text: str) -> Tuple[str, List[int]]:
     return "".join(norm_chars), pos_map
 
 
-def find_query_spans(content: str, query: str) -> List[Tuple[int, int]]:
+def find_query_spans(
+    content: str,
+    query: str,
+    exact_phrase: bool = False,
+) -> List[Tuple[int, int]]:
     """
-    Localiza todas as ocorrências das palavras da pesquisa em `content`
+    Localiza todas as ocorrências da pesquisa em `content`
     (insensível a maiúsculas e acentuação), retornando lista ordenada de (start, end).
+
+    - Quando `exact_phrase=False` (padrão — Pesquisa Avançada): destaca cada palavra da busca.
+    - Quando `exact_phrase=True` (Ctrl+F dentro da nota): localiza exatamente a palavra
+      ou trecho digitado (incluindo espaços, pontuação e buscas de 1 caractere).
     """
-    if not content or not query or not query.strip():
+    if not content or not query:
+        return []
+
+    if exact_phrase:
+        norm_query, _ = _normalize_with_map(query)
+        if not norm_query:
+            return []
+        norm_content, pos_map = _normalize_with_map(content)
+        if not norm_content:
+            return []
+
+        spans: List[Tuple[int, int]] = []
+        start_from = 0
+        qlen = len(norm_query)
+        while True:
+            idx = norm_content.find(norm_query, start_from)
+            if idx == -1:
+                break
+            orig_start = pos_map[idx]
+            orig_end = pos_map[idx + qlen - 1] + 1
+            spans.append((orig_start, orig_end))
+            start_from = idx + qlen
+        return spans
+
+    if not query.strip():
         return []
 
     terms = [t.strip() for t in query.split() if len(t.strip()) >= 2]
@@ -940,10 +972,14 @@ def clear_search_highlights(ctk_textbox: ctk.CTkTextbox) -> None:
         pass
 
 
-def highlight_search_matches(ctk_textbox: ctk.CTkTextbox, query: str) -> List[Tuple[str, str]]:
+def highlight_search_matches(
+    ctk_textbox: ctk.CTkTextbox,
+    query: str,
+    exact_phrase: bool = False,
+) -> List[Tuple[str, str]]:
     """
     Destaca todas as ocorrências da pesquisa no editor em lote e retorna a lista ordenada
-    de pares de índices Tkinter (start_idx, end_idx) para navegação com F3.
+    de pares de índices Tkinter (start_idx, end_idx) para navegação.
     """
     matches: List[Tuple[str, str]] = []
     try:
@@ -954,7 +990,7 @@ def highlight_search_matches(ctk_textbox: ctk.CTkTextbox, query: str) -> List[Tu
         tb.tag_remove("search_highlight_current", "1.0", "end")
 
         content = tb.get("1.0", "end-1c")
-        spans = find_query_spans(content, query)
+        spans = find_query_spans(content, query, exact_phrase=exact_phrase)
         if spans:
             mapper = OffsetMapper(content, base_line=1, base_col=0)
             flat: List[str] = []
@@ -968,6 +1004,10 @@ def highlight_search_matches(ctk_textbox: ctk.CTkTextbox, query: str) -> List[Tu
 
         tb.tag_raise("search_highlight")
         tb.tag_raise("search_highlight_current")
+        try:
+            tb.tag_raise("sel")
+        except Exception:
+            pass
     except Exception:
         pass
     return matches
@@ -977,10 +1017,11 @@ def focus_search_match(
     ctk_textbox: ctk.CTkTextbox,
     matches: List[Tuple[str, str]],
     index: int,
+    move_cursor: bool = True,
 ) -> int:
     """
-    Destaca a ocorrência `index` como ativa, move o cursor até ela e rola o texto
-    para que fique visível. Retorna o índice normalizado.
+    Destaca a ocorrência `index` como ativa, opcionalmente move o cursor até ela
+    e rola o texto para que fique visível. Retorna o índice normalizado.
     """
     if not matches:
         return -1
@@ -991,7 +1032,12 @@ def focus_search_match(
         s_idx, e_idx = matches[idx]
         tb.tag_add("search_highlight_current", s_idx, e_idx)
         tb.tag_raise("search_highlight_current")
-        tb.mark_set("insert", s_idx)
+        try:
+            tb.tag_raise("sel")
+        except Exception:
+            pass
+        if move_cursor:
+            tb.mark_set("insert", s_idx)
         tb.see(s_idx)
         tb.see(e_idx)
     except Exception:

@@ -141,6 +141,141 @@ class TestAuthenticationService(unittest.TestCase):
         self.assertIsNone(dup)
         self.assertIn("já está em uso", dup_msg)
 
+    def test_saved_login_credentials_service_and_protection(self):
+        from database.connection import get_connection
+
+        admin, _ = self.auth_service.create_initial_admin("admin", "Admin", "MinhaSenh@123")
+        colab, _ = self.auth_service.create_user(
+            creator=admin,
+            username="colab",
+            full_name="Colaborador",
+            password="colabPass123",
+        )
+
+        # Sem flag marcada, nada é retornado
+        self.assertEqual(self.auth_service.get_saved_login_credentials(), (False, "", ""))
+
+        # Salva credenciais do admin
+        self.assertTrue(self.auth_service.save_login_credentials("admin", "MinhaSenh@123"))
+
+        # Verifica no banco que a senha NÃO fica armazenada em texto puro
+        conn = get_connection(self.db_path)
+        try:
+            row = conn.execute("SELECT * FROM login_credentials WHERE id = 1").fetchone()
+            self.assertEqual(row["remember_enabled"], 1)
+            self.assertEqual(row["username"], "admin")
+            self.assertNotIn("MinhaSenh@123", row["password_protected"])
+            if os.name == "nt":
+                self.assertTrue(row["password_protected"].startswith("dpapi:"))
+        finally:
+            conn.close()
+
+        # Recupera credenciais válidas
+        self.assertEqual(
+            self.auth_service.get_saved_login_credentials(),
+            (True, "admin", "MinhaSenh@123"),
+        )
+
+        # Ao trocar a própria senha, a senha salva é sincronizada automaticamente
+        ok, _ = self.auth_service.update_password(admin.id, "MinhaSenh@123", "NovaSenh@456")
+        self.assertTrue(ok)
+        self.assertEqual(
+            self.auth_service.get_saved_login_credentials(),
+            (True, "admin", "NovaSenh@456"),
+        )
+
+        # Ao salvar credenciais do colaborador e o admin redefinir a senha dele, limpa os dados salvos
+        self.assertTrue(self.auth_service.save_login_credentials("colab", "colabPass123"))
+        ok_reset, _ = self.auth_service.admin_reset_password(admin, colab.id, "resetada123")
+        self.assertTrue(ok_reset)
+        self.assertEqual(self.auth_service.get_saved_login_credentials(), (False, "", ""))
+
+        # Ao salvar credenciais e desativar ou excluir o usuário, não retorna credenciais
+        self.assertTrue(self.auth_service.save_login_credentials("colab", "resetada123"))
+        self.assertTrue(
+            self.auth_service.update_user_permissions(admin, colab.id, "user", False, is_active=False)[0]
+        )
+        self.assertEqual(self.auth_service.get_saved_login_credentials(), (False, "", ""))
+
+        # Limpeza explícita
+        self.assertTrue(self.auth_service.save_login_credentials("admin", "NovaSenh@456"))
+        self.assertTrue(self.auth_service.clear_saved_login_credentials())
+        self.assertEqual(self.auth_service.get_saved_login_credentials(), (False, "", ""))
+
+    def test_login_view_remember_credentials_flag_behavior(self):
+        import customtkinter as ctk
+        from views.login_view import LoginView
+
+        self.auth_service.create_initial_admin("jeovana", "Jeovana", "Segredo#2026")
+        logged_users = []
+
+        root = ctk.CTk()
+        root.withdraw()
+        try:
+            # 1. Primeira abertura sem flag marcada: campos vazios e checkbox desmarcada
+            lv1 = LoginView(root, self.auth_service, on_login_success=logged_users.append)
+            lv1.pack(fill="both", expand=True)
+            root.update()
+            self.assertFalse(lv1.remember_credentials_var.get())
+            self.assertEqual(lv1.entry_username.get(), "")
+            self.assertEqual(lv1.entry_password.get(), "")
+
+            # 2. Login SEM marcar a flag: não salva os dados para a próxima abertura
+            lv1.entry_username.insert(0, "jeovana")
+            lv1.entry_password.insert(0, "Segredo#2026")
+            lv1._handle_login()
+            self.assertEqual(len(logged_users), 1)
+            lv1.destroy()
+
+            lv2 = LoginView(root, self.auth_service, on_login_success=logged_users.append)
+            lv2.pack(fill="both", expand=True)
+            root.update()
+            self.assertFalse(lv2.remember_credentials_var.get())
+            self.assertEqual(lv2.entry_username.get(), "")
+            self.assertEqual(lv2.entry_password.get(), "")
+
+            # 3. Tentativa com senha incorreta + flag marcada: falha e NÃO salva credenciais
+            lv2.entry_username.insert(0, "jeovana")
+            lv2.entry_password.insert(0, "SenhaErrada")
+            lv2.remember_credentials_var.set(True)
+            lv2._handle_login()
+            self.assertEqual(len(logged_users), 1)
+            self.assertEqual(self.auth_service.get_saved_login_credentials(), (False, "", ""))
+
+            # 4. Login com senha correta + flag MARCADA: salva dados e preenche ao reabrir o app
+            lv2.entry_password.delete(0, "end")
+            lv2.entry_password.insert(0, "Segredo#2026")
+            lv2.remember_credentials_var.set(True)
+            lv2._handle_login()
+            self.assertEqual(len(logged_users), 2)
+            lv2.destroy()
+
+            lv3 = LoginView(root, self.auth_service, on_login_success=logged_users.append)
+            lv3.pack(fill="both", expand=True)
+            root.update()
+            self.assertTrue(lv3.remember_credentials_var.get())
+            self.assertEqual(lv3.entry_username.get(), "jeovana")
+            self.assertEqual(lv3.entry_password.get(), "Segredo#2026")
+            self.assertEqual(lv3.entry_password.cget("show"), "•")
+
+            # 5. Desmarcar a flag na tela de login apaga os dados salvos imediatamente
+            lv3.remember_credentials_var.set(False)
+            lv3._on_remember_toggled()
+            lv3.destroy()
+
+            lv4 = LoginView(root, self.auth_service, on_login_success=logged_users.append)
+            lv4.pack(fill="both", expand=True)
+            root.update()
+            self.assertFalse(lv4.remember_credentials_var.get())
+            self.assertEqual(lv4.entry_username.get(), "")
+            self.assertEqual(lv4.entry_password.get(), "")
+            lv4.destroy()
+        finally:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,10 @@ Diálogo modal para Cadastro e Edição de Tarefas com suporte completo a:
 """
 
 import datetime
-from typing import Any, Dict, List, Optional
+import math
+import os
+import tkinter as tk
+from typing import Any, Callable, Dict, List, Optional
 import customtkinter as ctk
 
 import config
@@ -19,13 +22,304 @@ from models.task import (
     STATUS_LABELS,
     Task,
     format_iso_date_br,
+    normalize_status,
 )
 from utils.date_utils import get_today_iso, parse_date_input
+from utils.notification_utils import send_windows_notification
 from utils.window_utils import center_modal_on_parent
-from views.components.dialogs import show_message
+from views.components.dialogs import ask_confirmation, show_message
 
 
 DEFAULT_CATEGORIES = ["Trabalho", "Suporte", "Financeiro", "Projetos", "Pessoal", "Estudos"]
+
+TASK_PRIORITY_COLORS = {
+    "baixa": ("#64748B", "#94A3B8"),
+    "media": ("#2563EB", "#3B82F6"),
+    "alta": ("#EA580C", "#F97316"),
+    "urgente": ("#DC2626", "#EF4444"),
+}
+
+TASK_PRIORITY_ICONS = {
+    "baixa": "⚪",
+    "media": "🔵",
+    "alta": "🟠",
+    "urgente": "🔴",
+}
+
+TASK_STATUS_COLORS = {
+    "pendente": ("#2563EB", "#3B82F6"),
+    "em_andamento": ("#7C3AED", "#8B5CF6"),
+    "concluida": ("#059669", "#10B981"),
+    "cancelada": ("#64748B", "#64748B"),
+}
+
+TASK_STATUS_ICONS = {
+    "pendente": "⏳",
+    "em_andamento": "🚀",
+    "concluida": "✅",
+    "cancelada": "🚫",
+}
+
+
+def _resolve_color(token, is_dark: bool) -> str:
+    if isinstance(token, (tuple, list)):
+        return token[1 if is_dark else 0]
+    return str(token)
+
+
+class SelectableAutoHeightText(tk.Frame):
+    """
+    Campo de texto somente leitura que:
+    - Adapta automaticamente sua altura ao tamanho real do texto e à largura atual
+      do container (quebra automática por palavra sem cortar linhas nem exigir scroll interno);
+    - Permite selecionar qualquer trecho com o mouse, Ctrl+A, Ctrl+C e menu de botão direito
+      para copiar o conteúdo;
+    - Nunca permite edição/alteração do conteúdo (state='disabled');
+    - Encaminha rolagem do mouse (<MouseWheel>) para o CTkScrollableFrame ancestral.
+    """
+
+    def __init__(
+        self,
+        master,
+        text: str = "",
+        bg_token=None,
+        fg_token=None,
+        font_family: str = "Segoe UI",
+        font_size: int = 11,
+        font_weight: str = "normal",
+        font_slant: str = "roman",
+        min_lines: int = 1,
+        max_lines: Optional[int] = None,
+    ):
+        self._bg_token = bg_token if bg_token is not None else config.COLORS["card_dark"]
+        self._fg_token = fg_token if fg_token is not None else config.COLORS["text_dark"]
+        self._font_family = font_family
+        self._font_size = font_size
+        self._font_weight = font_weight
+        self._font_slant = font_slant
+        self._min_lines = max(1, min_lines)
+        self._max_lines = max_lines
+        self._raw_text = text or ""
+        self._resize_job: Optional[str] = None
+        self._last_width: int = -1
+
+        is_dark = ctk.get_appearance_mode() == "Dark"
+        bg_col = _resolve_color(self._bg_token, is_dark)
+        fg_col = _resolve_color(self._fg_token, is_dark)
+        sel_bg = _resolve_color(config.COLORS["primary"], is_dark)
+
+        super().__init__(master, bg=bg_col, bd=0, highlightthickness=0)
+
+        font_spec = (font_family, font_size)
+        if font_weight == "bold" and font_slant == "italic":
+            font_spec = (font_family, font_size, "bold italic")
+        elif font_weight == "bold":
+            font_spec = (font_family, font_size, "bold")
+        elif font_slant == "italic":
+            font_spec = (font_family, font_size, "italic")
+
+        est_lines = self._estimate_lines(self._raw_text, chars_per_line=72)
+        self.text = tk.Text(
+            self,
+            wrap="word",
+            height=est_lines,
+            width=1,
+            font=font_spec,
+            bg=bg_col,
+            fg=fg_col,
+            insertbackground=fg_col,
+            selectbackground=sel_bg,
+            selectforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=2,
+            pady=2,
+            cursor="xterm",
+            exportselection=True,
+        )
+        self.text.insert("1.0", self._raw_text)
+        self.text.configure(state="disabled")
+        self.text.pack(fill="x", expand=True)
+
+        # Interações de seleção/cópia sem permitir edição
+        self.text.bind("<Button-1>", self._on_left_click, add="+")
+        self.text.bind("<Control-c>", self._copy_selection)
+        self.text.bind("<Control-C>", self._copy_selection)
+        self.text.bind("<Control-a>", self._select_all)
+        self.text.bind("<Control-A>", self._select_all)
+        self.text.bind("<Button-3>", self._show_context_menu)
+        self.text.bind("<Button-2>", self._show_context_menu)
+        self.text.bind("<MouseWheel>", self._forward_mousewheel)
+        self.text.bind("<Configure>", self._on_configure, add="+")
+        self.text.bind("<Map>", self._on_map, add="+")
+
+    @property
+    def content(self) -> str:
+        return self._raw_text
+
+    def _estimate_lines(self, raw: str, chars_per_line: int = 72) -> int:
+        if not raw:
+            return self._min_lines
+        cpl = max(18, chars_per_line)
+        total = 0
+        for line in raw.split("\n"):
+            total += max(1, math.ceil(len(line) / cpl)) if line else 1
+        if self._max_lines is not None:
+            total = min(total, self._max_lines)
+        return max(self._min_lines, total)
+
+    def _on_left_click(self, _event=None):
+        try:
+            self.text.focus_set()
+        except Exception:
+            pass
+
+    def _select_all(self, _event=None):
+        try:
+            self.text.focus_set()
+            self.text.tag_add("sel", "1.0", "end-1c")
+        except Exception:
+            pass
+        return "break"
+
+    def copy_all(self):
+        """Copia todo o conteúdo do texto para a área de transferência."""
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(self._raw_text)
+        except Exception:
+            pass
+
+    def _copy_selection(self, _event=None):
+        """Copia o trecho selecionado (ou nada se não houver seleção)."""
+        try:
+            sel = self.text.tag_ranges("sel")
+            if sel:
+                selected_txt = self.text.get(sel[0], sel[1])
+                self.clipboard_clear()
+                self.clipboard_append(selected_txt)
+        except Exception:
+            pass
+        return "break"
+
+    def _show_context_menu(self, event):
+        try:
+            self.text.focus_set()
+            is_dark = ctk.get_appearance_mode() == "Dark"
+            menu_bg = _resolve_color(config.COLORS["card_dark"], is_dark)
+            menu_fg = _resolve_color(config.COLORS["text_dark"], is_dark)
+            active_bg = _resolve_color(config.COLORS["primary"], is_dark)
+            has_sel = bool(self.text.tag_ranges("sel"))
+
+            menu = tk.Menu(
+                self,
+                tearoff=0,
+                bg=menu_bg,
+                fg=menu_fg,
+                activebackground=active_bg,
+                activeforeground="#FFFFFF",
+                font=("Segoe UI", 10),
+                relief="flat",
+                bd=1,
+            )
+            menu.add_command(
+                label="📋 Copiar Seleção (Ctrl+C)",
+                state="normal" if has_sel else "disabled",
+                command=self._copy_selection,
+            )
+            menu.add_command(
+                label="📄 Copiar Tudo",
+                command=self.copy_all,
+            )
+            menu.add_separator()
+            menu.add_command(
+                label="Selecionar Tudo (Ctrl+A)",
+                command=self._select_all,
+            )
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+        except Exception:
+            pass
+        return "break"
+
+    def _forward_mousewheel(self, event):
+        """Encaminha a rodinha do mouse para o CTkScrollableFrame pai para rolagem fluida."""
+        parent = self.master
+        while parent is not None:
+            canvas = getattr(parent, "_parent_canvas", None)
+            if canvas is not None:
+                try:
+                    delta = int(-1 * (event.delta / 120)) if event.delta else 0
+                    if delta != 0:
+                        canvas.yview_scroll(delta * 3, "units")
+                    return "break"
+                except Exception:
+                    break
+            parent = getattr(parent, "master", None)
+        return None
+
+    def _on_map(self, _event=None):
+        self._schedule_height_adjust()
+
+    def _on_configure(self, event):
+        w = getattr(event, "width", 0)
+        if w > 10 and w != self._last_width:
+            self._last_width = w
+            self._schedule_height_adjust()
+
+    def _schedule_height_adjust(self):
+        if self._resize_job is not None:
+            try:
+                self.after_cancel(self._resize_job)
+            except Exception:
+                pass
+        try:
+            if self.winfo_exists():
+                self._resize_job = self.after_idle(self.adjust_height)
+        except Exception:
+            self._resize_job = None
+
+    def adjust_height(self):
+        """Recalcula a altura exata em linhas visuais com base na largura atual do widget."""
+        self._resize_job = None
+        try:
+            if not self.winfo_exists() or not self.text.winfo_exists():
+                return
+            w = self.text.winfo_width()
+            if w > 24:
+                res = self.text.count("1.0", "end", "displaylines")
+                if isinstance(res, (tuple, list)) and res:
+                    lines = int(res[0])
+                elif isinstance(res, int):
+                    lines = res
+                else:
+                    lines = self._estimate_lines(self._raw_text, chars_per_line=max(20, w // 8))
+            else:
+                lines = self._estimate_lines(self._raw_text, chars_per_line=72)
+
+            if self._max_lines is not None:
+                lines = min(lines, self._max_lines)
+            lines = max(self._min_lines, lines)
+            if int(self.text.cget("height")) != lines:
+                self.text.configure(height=lines)
+        except Exception:
+            pass
+
+    def apply_theme(self):
+        try:
+            if not self.winfo_exists():
+                return
+            is_dark = ctk.get_appearance_mode() == "Dark"
+            bg_col = _resolve_color(self._bg_token, is_dark)
+            fg_col = _resolve_color(self._fg_token, is_dark)
+            sel_bg = _resolve_color(config.COLORS["primary"], is_dark)
+            self.configure(bg=bg_col)
+            self.text.configure(bg=bg_col, fg=fg_col, selectbackground=sel_bg)
+        except Exception:
+            pass
 
 
 class TaskFormDialog(ctk.CTkToplevel):
@@ -693,3 +987,1266 @@ class TaskFormDialog(ctk.CTkToplevel):
             "reminders": reminders,
         }
         self.destroy()
+
+
+class TaskDetailDialog(ctk.CTkToplevel):
+    """
+    Nova janela dedicada de Detalhes da Tarefa (aberta ao clicar em uma tarefa no grid):
+    - Informações Gerais: exibidas estritamente em modo somente visualização (sem edição nessa área),
+      permitindo selecionar e copiar título/descrição.
+    - Opções de Edição e Ações: alterar status, concluir/reabrir, editar tarefa (via TaskFormDialog),
+      enviar notificação, abrir no Diário e excluir.
+    - Histórico e Andamento: formulário para novas atualizações + grid do histórico com altura
+      adaptada dinamicamente ao conteúdo e suporte completo a seleção e cópia das anotações.
+    """
+
+    def __init__(
+        self,
+        parent,
+        task_service,
+        user_id: int,
+        task_id: int,
+        on_task_changed: Optional[Callable[[], None]] = None,
+        on_open_diary_date: Optional[Callable[[str, int], None]] = None,
+        history_descending: bool = False,
+    ):
+        super().__init__(parent.winfo_toplevel())
+        self.task_service = task_service
+        self.user_id = user_id
+        self.task_id = task_id
+        self.on_task_changed = on_task_changed
+        self.on_open_diary_date = on_open_diary_date
+        self.history_descending = history_descending
+
+        self._status_label_to_key = {v: k for k, v in STATUS_LABELS.items()}
+        self._updating_controls = False
+        self._selectable_widgets: List[SelectableAutoHeightText] = []
+        self.history_text_widgets: List[SelectableAutoHeightText] = []
+        self.description_widget: Optional[SelectableAutoHeightText] = None
+        self.title_widget: Optional[SelectableAutoHeightText] = None
+        self.task: Optional[Task] = None
+
+        self.title(f"Detalhes da Tarefa #{task_id}")
+        self.geometry("940x700")
+        self.minsize(720, 540)
+        self.transient(parent.winfo_toplevel())
+
+        self._icon_photo = None
+        self._apply_icon()
+        self.after(220, self._apply_icon)
+
+        center_modal_on_parent(self, parent.winfo_toplevel(), 940, 700)
+
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1)
+
+        # Barra de cabeçalho da janela
+        self.top_bar = ctk.CTkFrame(
+            self,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        self.top_bar.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 8))
+
+        self.lbl_win_header = ctk.CTkLabel(
+            self.top_bar,
+            text=f"📌 Detalhes da Tarefa #{task_id}",
+            font=ctk.CTkFont(size=17, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+            anchor="w",
+        )
+        self.lbl_win_header.pack(side="left", padx=14, pady=10, fill="x", expand=True)
+
+        ctk.CTkButton(
+            self.top_bar,
+            text="Fechar",
+            width=92,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["danger"],
+            text_color=config.COLORS["button_text"],
+            command=self.destroy,
+        ).pack(side="right", padx=12, pady=8)
+
+        # Conteúdo rolável principal
+        self.scroll = ctk.CTkScrollableFrame(
+            self,
+            fg_color="transparent",
+            corner_radius=0,
+        )
+        self.scroll.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
+
+        self.reload()
+        self.lift()
+        self.focus_force()
+
+    def _apply_icon(self):
+        try:
+            if not self.winfo_exists():
+                return
+            if os.path.isfile(config.ICON_ICO_PATH):
+                self.iconbitmap(config.ICON_ICO_PATH)
+            if os.path.isfile(config.ICON_PNG_PATH):
+                self._icon_photo = tk.PhotoImage(file=config.ICON_PNG_PATH)
+                self.wm_iconphoto(False, self._icon_photo)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _make_pill(parent, text: str, fg_color):
+        pill = ctk.CTkLabel(
+            parent,
+            text=text,
+            font=ctk.CTkFont(size=10, weight="bold"),
+            fg_color=fg_color,
+            text_color="#FFFFFF",
+            corner_radius=6,
+            padx=8,
+            pady=2,
+        )
+        pill.pack(side="left", padx=(0, 6))
+        return pill
+
+    def _notify_parent_changed(self):
+        if self.on_task_changed is not None:
+            try:
+                self.on_task_changed()
+            except Exception:
+                pass
+
+    def reload(self):
+        """Recarrega a tarefa completa do banco e re-renderiza todas as seções."""
+        if not self.winfo_exists():
+            return
+
+        self.task = self.task_service.get_task_by_id(
+            self.task_id, self.user_id, include_details=True
+        )
+        for child in self.scroll.winfo_children():
+            child.destroy()
+        self._selectable_widgets.clear()
+        self.history_text_widgets.clear()
+        self.description_widget = None
+        self.title_widget = None
+
+        if self.task is None:
+            ctk.CTkLabel(
+                self.scroll,
+                text="Esta tarefa não foi encontrada ou já foi excluída.",
+                font=ctk.CTkFont(size=14, weight="bold"),
+                text_color=config.COLORS["text_muted"],
+            ).pack(pady=40)
+            return
+
+        task = self.task
+        self.title(f"Tarefa #{task.id} — {task.title}")
+        self.lbl_win_header.configure(text=f"📌 Tarefa #{task.id}")
+
+        # ======================================================================
+        # SEÇÃO 1: INFORMAÇÕES GERAIS (ESTRICTA SOMENTE VISUALIZAÇÃO)
+        # ======================================================================
+        self.info_card = ctk.CTkFrame(
+            self.scroll,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        self.info_card.pack(fill="x", padx=4, pady=(2, 10))
+
+        info_hdr = ctk.CTkFrame(self.info_card, fg_color="transparent")
+        info_hdr.pack(fill="x", padx=14, pady=(12, 4))
+
+        ctk.CTkLabel(
+            info_hdr,
+            text="📋 Informações Gerais",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=config.COLORS["text_muted"],
+        ).pack(side="left")
+
+        self.lbl_readonly_badge = ctk.CTkLabel(
+            info_hdr,
+            text="🔒 Somente visualização",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=config.COLORS["card_dark_alt"],
+            text_color=config.COLORS["text_muted"],
+            corner_radius=6,
+            padx=8,
+            pady=2,
+        )
+        self.lbl_readonly_badge.pack(side="right")
+
+        # Título (somente visualização, adaptativo e copiável)
+        title_box = ctk.CTkFrame(self.info_card, fg_color="transparent")
+        title_box.pack(fill="x", padx=12, pady=(2, 6))
+        self.title_widget = SelectableAutoHeightText(
+            title_box,
+            text=task.title,
+            bg_token=config.COLORS["card_dark"],
+            fg_token=config.COLORS["text_dark"],
+            font_size=13,
+            font_weight="bold",
+            min_lines=1,
+        )
+        self.title_widget.pack(fill="x", expand=True)
+        self._selectable_widgets.append(self.title_widget)
+
+        # Badges de estado e prioridade (somente visualização)
+        det_badges = ctk.CTkFrame(self.info_card, fg_color="transparent")
+        det_badges.pack(fill="x", padx=14, pady=(0, 10))
+
+        self._make_pill(
+            det_badges,
+            f"{TASK_STATUS_ICONS.get(task.status, '•')} {task.status_label}",
+            TASK_STATUS_COLORS.get(task.status, ("#2563EB", "#3B82F6")),
+        )
+        self._make_pill(
+            det_badges,
+            f"{TASK_PRIORITY_ICONS.get(task.priority, '🔵')} Prioridade {task.priority_label}",
+            TASK_PRIORITY_COLORS.get(task.priority, ("#2563EB", "#3B82F6")),
+        )
+        if task.is_overdue():
+            self._make_pill(det_badges, "⚠️ Atrasada", ("#DC2626", "#EF4444"))
+        elif task.is_due_today():
+            self._make_pill(det_badges, "☀️ Vence Hoje", ("#D97706", "#F59E0B"))
+        if task.category:
+            self._make_pill(det_badges, f"🏷️ {task.category}", ("#475569", "#475569"))
+
+        # Descrição inicial (somente visualização, altura adaptada e selecionável/copiável)
+        desc_box = ctk.CTkFrame(
+            self.info_card,
+            corner_radius=8,
+            fg_color=config.COLORS["card_dark_alt"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        desc_box.pack(fill="x", padx=14, pady=(0, 10))
+
+        desc_hdr = ctk.CTkFrame(desc_box, fg_color="transparent")
+        desc_hdr.pack(fill="x", padx=10, pady=(6, 0))
+        ctk.CTkLabel(
+            desc_hdr,
+            text="Descrição inicial:",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=config.COLORS["text_muted"],
+            anchor="w",
+        ).pack(side="left")
+
+        desc_text = task.description if task.description else "Sem descrição inicial informada."
+        self.description_widget = SelectableAutoHeightText(
+            desc_box,
+            text=desc_text,
+            bg_token=config.COLORS["card_dark_alt"],
+            fg_token=config.COLORS["text_dark"] if task.description else config.COLORS["text_muted"],
+            font_size=10,
+            font_slant="roman" if task.description else "italic",
+            min_lines=1,
+        )
+        self.description_widget.pack(fill="x", expand=True, padx=8, pady=(2, 8))
+        self._selectable_widgets.append(self.description_widget)
+
+        # Grade de datas e metadados (somente visualização)
+        meta_grid = ctk.CTkFrame(self.info_card, fg_color="transparent")
+        meta_grid.pack(fill="x", padx=14, pady=(0, 10))
+        for col_i in range(4):
+            meta_grid.grid_columnconfigure(col_i, weight=1)
+
+        meta_items = [
+            ("📅 Cadastro:", task.created_at_br or "-"),
+            ("🚀 Início:", task.start_date_br or "-"),
+            ("🎯 Data prevista:", task.due_display),
+            (
+                "✅ Concluída em:" if task.completed_at else "🕒 Última atualização:",
+                task.completed_at_br if task.completed_at else (task.last_update_br or "-"),
+            ),
+        ]
+        for idx, (lbl_k, lbl_v) in enumerate(meta_items):
+            cell = ctk.CTkFrame(meta_grid, fg_color="transparent")
+            cell.grid(row=0, column=idx, sticky="ew", padx=(0, 8), pady=2)
+            ctk.CTkLabel(
+                cell,
+                text=lbl_k,
+                font=ctk.CTkFont(size=11, weight="bold"),
+                text_color=config.COLORS["text_muted"],
+                anchor="w",
+            ).pack(anchor="w")
+            ctk.CTkLabel(
+                cell,
+                text=lbl_v,
+                font=ctk.CTkFont(size=11),
+                text_color=config.COLORS["text_dark"],
+                anchor="w",
+            ).pack(anchor="w")
+
+        # Lembretes vinculados (somente visualização)
+        if task.reminders:
+            rem_box = ctk.CTkFrame(
+                self.info_card,
+                corner_radius=8,
+                fg_color=config.COLORS["card_dark_alt"],
+            )
+            rem_box.pack(fill="x", padx=14, pady=(0, 12))
+
+            ctk.CTkLabel(
+                rem_box,
+                text="🔔 Lembretes configurados:",
+                font=ctk.CTkFont(size=11, weight="bold"),
+                text_color=config.COLORS["text_dark"],
+                anchor="w",
+            ).pack(fill="x", padx=10, pady=(6, 2))
+
+            for rem in task.reminders:
+                status_rem = " (enviado)" if rem.is_sent else (" (pausado)" if not rem.is_active else " (ativo)")
+                ctk.CTkLabel(
+                    rem_box,
+                    text=f"• {rem.summary_text}{status_rem}",
+                    font=ctk.CTkFont(size=11),
+                    text_color=config.COLORS["text_muted"],
+                    anchor="w",
+                ).pack(fill="x", padx=14, pady=(0, 4))
+
+        # ======================================================================
+        # SEÇÃO 2: OPÇÕES DE EDIÇÃO E AÇÕES
+        # ======================================================================
+        actions_card = ctk.CTkFrame(
+            self.scroll,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        actions_card.pack(fill="x", padx=4, pady=(0, 10))
+
+        ctk.CTkLabel(
+            actions_card,
+            text="⚡ Opções de Edição e Ações",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=config.COLORS["text_muted"],
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(10, 6))
+
+        act_row = ctk.CTkFrame(actions_card, fg_color="transparent")
+        act_row.pack(fill="x", padx=14, pady=(0, 12))
+
+        ctk.CTkLabel(
+            act_row,
+            text="Status:",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+        ).pack(side="left", padx=(0, 6))
+
+        self.detail_status_menu = ctk.CTkOptionMenu(
+            act_row,
+            values=list(STATUS_LABELS.values()),
+            width=142,
+            height=32,
+            corner_radius=7,
+            command=self._handle_status_change,
+        )
+        self._updating_controls = True
+        self.detail_status_menu.set(task.status_label)
+        self._updating_controls = False
+        self.detail_status_menu.pack(side="left", padx=(0, 8))
+
+        if task.is_open:
+            ctk.CTkButton(
+                act_row,
+                text="✅ Concluir Tarefa",
+                width=146,
+                height=32,
+                corner_radius=7,
+                font=ctk.CTkFont(size=12, weight="bold"),
+                fg_color=("#059669", "#10B981"),
+                hover_color=("#047857", "#059669"),
+                text_color="#FFFFFF",
+                command=self._handle_complete_task,
+            ).pack(side="left", padx=(0, 8))
+        else:
+            ctk.CTkButton(
+                act_row,
+                text="🔄 Reabrir Tarefa",
+                width=146,
+                height=32,
+                corner_radius=7,
+                font=ctk.CTkFont(size=12, weight="bold"),
+                fg_color=config.COLORS["primary"],
+                hover_color=config.COLORS["primary_hover"],
+                text_color="#FFFFFF",
+                command=self._handle_reopen_task,
+            ).pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            act_row,
+            text="✏️ Editar Tarefa",
+            width=126,
+            height=32,
+            corner_radius=7,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["primary"],
+            text_color=config.COLORS["button_text"],
+            command=self._handle_edit_task,
+        ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            act_row,
+            text="🔔 Notificar",
+            width=98,
+            height=32,
+            corner_radius=7,
+            font=ctk.CTkFont(size=11),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["primary"],
+            text_color=config.COLORS["button_text"],
+            command=self._handle_manual_notify,
+        ).pack(side="left", padx=(0, 6))
+
+        if task.due_date and self.on_open_diary_date:
+            ctk.CTkButton(
+                act_row,
+                text="📓 Diário",
+                width=86,
+                height=32,
+                corner_radius=7,
+                font=ctk.CTkFont(size=11),
+                fg_color=config.COLORS["card_dark_alt"],
+                hover_color=config.COLORS["primary"],
+                text_color=config.COLORS["button_text"],
+                command=self._handle_open_diary,
+            ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            act_row,
+            text="🗑️ Excluir",
+            width=92,
+            height=32,
+            corner_radius=7,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["danger"],
+            text_color=config.COLORS["button_text"],
+            command=self._handle_delete_task,
+        ).pack(side="right")
+
+        # ======================================================================
+        # SEÇÃO 3: HISTÓRICO E ANDAMENTO (GRID ADAPTATIVO + SELECIONÁVEL/COPIÁVEL)
+        # ======================================================================
+        progress_card = ctk.CTkFrame(
+            self.scroll,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        progress_card.pack(fill="x", padx=4, pady=(0, 8))
+
+        prog_hdr = ctk.CTkFrame(progress_card, fg_color="transparent")
+        prog_hdr.pack(fill="x", padx=14, pady=(12, 4))
+
+        ctk.CTkLabel(
+            prog_hdr,
+            text=f"📝 Histórico e Andamento ({len(task.history)})",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+        ).pack(side="left")
+
+        order_lbl = "Mais recentes ↓" if self.history_descending else "Cronológico ↑"
+        ctk.CTkButton(
+            prog_hdr,
+            text=order_lbl,
+            width=118,
+            height=26,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["border_dark"],
+            text_color=config.COLORS["text_muted"],
+            command=self._toggle_history_order,
+        ).pack(side="right")
+
+        ctk.CTkLabel(
+            progress_card,
+            text="Adicionar nova informação ou atualização (Ctrl+Enter para registrar):",
+            font=ctk.CTkFont(size=11),
+            text_color=config.COLORS["text_muted"],
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(2, 4))
+
+        self.txt_new_update = ctk.CTkTextbox(
+            progress_card,
+            height=82,
+            corner_radius=8,
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+            fg_color=config.COLORS["card_dark_alt"],
+            text_color=config.COLORS["text_dark"],
+        )
+        self.txt_new_update.pack(fill="x", padx=14, pady=(0, 6))
+        self.txt_new_update.bind(
+            "<Control-Return>", lambda _e: self._handle_add_progress_update()
+        )
+
+        add_bar = ctk.CTkFrame(progress_card, fg_color="transparent")
+        add_bar.pack(fill="x", padx=14, pady=(0, 12))
+
+        self.opt_update_status = ctk.CTkOptionMenu(
+            add_bar,
+            values=["Manter status atual"] + list(STATUS_LABELS.values()),
+            width=168,
+            height=34,
+            corner_radius=7,
+            font=ctk.CTkFont(size=11),
+        )
+        self.opt_update_status.set("Manter status atual")
+        self.opt_update_status.pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            add_bar,
+            text="➕ Registrar Atualização",
+            height=34,
+            corner_radius=7,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=config.COLORS["primary"],
+            hover_color=config.COLORS["primary_hover"],
+            text_color="#FFFFFF",
+            command=self._handle_add_progress_update,
+        ).pack(side="left", fill="x", expand=True)
+
+        # Grid cronológico do histórico (adaptativo ao tamanho do texto + selecionável/copiável)
+        hist_entries = list(reversed(task.history)) if self.history_descending else list(task.history)
+
+        if not hist_entries:
+            ctk.CTkLabel(
+                progress_card,
+                text="Nenhuma atualização registrada ainda.",
+                font=ctk.CTkFont(size=12, slant="italic"),
+                text_color=config.COLORS["text_muted"],
+            ).pack(padx=14, pady=(4, 14))
+        else:
+            timeline = ctk.CTkFrame(progress_card, fg_color="transparent")
+            timeline.pack(fill="x", padx=14, pady=(0, 14))
+            timeline.grid_columnconfigure(0, weight=1)
+
+            for row_idx, entry in enumerate(hist_entries):
+                st_key = normalize_status(entry.status_at_time)
+                st_color = TASK_STATUS_COLORS.get(st_key, ("#2563EB", "#3B82F6"))
+
+                item_card = ctk.CTkFrame(
+                    timeline,
+                    corner_radius=9,
+                    fg_color=config.COLORS["card_dark_alt"],
+                    border_width=1,
+                    border_color=config.COLORS["border_dark"],
+                )
+                item_card.grid(row=row_idx, column=0, sticky="ew", pady=4)
+
+                dot_bar = ctk.CTkFrame(item_card, width=4, corner_radius=2, fg_color=st_color)
+                dot_bar.pack(side="left", fill="y", padx=(7, 9), pady=8)
+
+                item_body = ctk.CTkFrame(item_card, fg_color="transparent")
+                item_body.pack(side="left", fill="both", expand=True, padx=(0, 10), pady=8)
+
+                item_top = ctk.CTkFrame(item_body, fg_color="transparent")
+                item_top.pack(fill="x", pady=(0, 4))
+
+                ctk.CTkLabel(
+                    item_top,
+                    text=f"🕒 {entry.created_at_br}",
+                    font=ctk.CTkFont(size=11, weight="bold"),
+                    text_color=config.COLORS["text_muted"],
+                ).pack(side="left")
+
+                note_view = SelectableAutoHeightText(
+                    item_body,
+                    text=entry.note,
+                    bg_token=config.COLORS["card_dark_alt"],
+                    fg_token=config.COLORS["text_dark"],
+                    font_size=10,
+                    min_lines=1,
+                )
+
+                btn_copy = ctk.CTkButton(
+                    item_top,
+                    text="📋 Copiar",
+                    width=78,
+                    height=22,
+                    corner_radius=5,
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    fg_color=config.COLORS["card_dark"],
+                    hover_color=config.COLORS["primary"],
+                    text_color=config.COLORS["button_text"],
+                )
+                btn_copy.configure(command=lambda nv=note_view, b=btn_copy: self._copy_history_widget(nv, b))
+                btn_copy.pack(side="right", padx=(6, 0))
+
+                ctk.CTkLabel(
+                    item_top,
+                    text=entry.status_label,
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    fg_color=st_color,
+                    text_color="#FFFFFF",
+                    corner_radius=5,
+                    padx=7,
+                    pady=1,
+                ).pack(side="right")
+
+                note_view.pack(fill="x", expand=True, pady=(2, 0))
+                self._selectable_widgets.append(note_view)
+                self.history_text_widgets.append(note_view)
+
+        self.after(30, self._adjust_all_text_heights)
+
+    def _adjust_all_text_heights(self):
+        for widget in self._selectable_widgets:
+            widget.adjust_height()
+
+    def _copy_history_widget(self, widget: SelectableAutoHeightText, button=None):
+        widget.copy_all()
+        if button is not None:
+            try:
+                if button.winfo_exists():
+                    button.configure(text="✅ Copiado")
+                    self.after(
+                        1200,
+                        lambda b=button: b.configure(text="📋 Copiar") if b.winfo_exists() else None,
+                    )
+            except Exception:
+                pass
+
+    def _toggle_history_order(self):
+        self.history_descending = not self.history_descending
+        self.reload()
+
+    def _handle_status_change(self, status_label: str):
+        if self._updating_controls or self.task is None:
+            return
+        new_status = self._status_label_to_key.get(status_label, "pendente")
+        ok, msg = self.task_service.change_status(self.task.id, self.user_id, new_status)
+        if ok:
+            self.reload()
+            self._notify_parent_changed()
+        else:
+            show_message(self, "Erro", msg, kind="danger")
+
+    def _handle_complete_task(self):
+        if self.task is None:
+            return
+        ok, msg = self.task_service.complete_task(self.task.id, self.user_id)
+        if ok:
+            self.reload()
+            self._notify_parent_changed()
+        else:
+            show_message(self, "Erro", msg, kind="danger")
+
+    def _handle_reopen_task(self):
+        if self.task is None:
+            return
+        ok, msg = self.task_service.reopen_task(self.task.id, self.user_id, target_status="em_andamento")
+        if ok:
+            self.reload()
+            self._notify_parent_changed()
+        else:
+            show_message(self, "Erro", msg, kind="danger")
+
+    def _handle_edit_task(self):
+        if self.task is None:
+            return
+        fresh = self.task_service.get_task_by_id(self.task.id, self.user_id, include_details=True) or self.task
+        cats = self.task_service.list_categories(self.user_id)
+        diag = TaskFormDialog(self, f"Editar Tarefa #{fresh.id}", task=fresh, categories=cats)
+        if not diag.result:
+            return
+        res = diag.result
+        ok, msg = self.task_service.update_task(
+            task_id=fresh.id,
+            user_id=self.user_id,
+            title=res["title"],
+            description=res["description"],
+            start_date=res["start_date"],
+            due_date=res["due_date"],
+            due_time=res["due_time"],
+            priority=res["priority"],
+            status=res["status"],
+            category=res["category"],
+            reminder_enabled=res["reminder_enabled"],
+            reminders=res["reminders"],
+        )
+        if ok:
+            self.reload()
+            self._notify_parent_changed()
+            show_message(self, "Sucesso", msg, kind="success")
+        else:
+            show_message(self, "Erro", msg, kind="danger")
+
+    def _handle_delete_task(self):
+        if self.task is None:
+            return
+        confirmed = ask_confirmation(
+            self,
+            "Excluir Tarefa",
+            f"Deseja realmente excluir a tarefa '{self.task.title}'?\n"
+            "Todo o histórico e lembretes desta tarefa serão removidos.",
+            kind="danger",
+        )
+        if not confirmed:
+            return
+        ok, msg = self.task_service.delete_task(self.task.id, self.user_id)
+        if ok:
+            self._notify_parent_changed()
+            self.destroy()
+        else:
+            show_message(self, "Erro", msg, kind="danger")
+
+    def _handle_add_progress_update(self):
+        if self.task is None or not hasattr(self, "txt_new_update") or not self.txt_new_update.winfo_exists():
+            return
+        note_text = self.txt_new_update.get("1.0", "end-1c").strip()
+        if not note_text:
+            show_message(
+                self,
+                "Campo Vazio",
+                "Digite uma informação ou observação de andamento antes de registrar.",
+                kind="warning",
+            )
+            return
+
+        chosen_status_lbl = self.opt_update_status.get()
+        new_status = (
+            None
+            if chosen_status_lbl == "Manter status atual"
+            else self._status_label_to_key.get(chosen_status_lbl)
+        )
+
+        entry, msg = self.task_service.add_progress_update(
+            task_id=self.task.id,
+            user_id=self.user_id,
+            note=note_text,
+            new_status=new_status,
+        )
+        if entry:
+            self.reload()
+            self._notify_parent_changed()
+        else:
+            show_message(self, "Erro", msg, kind="danger")
+
+    def _handle_manual_notify(self):
+        if self.task is None:
+            return
+        preview = self.task.description[:120].replace("\n", " ") if self.task.description else ""
+        msg = f"Prazo: {self.task.due_display} | Prioridade: {self.task.priority_label}"
+        if preview:
+            msg += f"\n{preview}"
+        send_windows_notification(
+            title=f"⏰ Tarefa DailyNotes: {self.task.title}",
+            message=msg,
+            play_sound=True,
+            task_id=self.task.id,
+        )
+        show_message(
+            self,
+            "Notificação Enviada",
+            "A notificação vinculada à tarefa foi disparada para a Central de Ações do Windows!",
+            kind="info",
+        )
+
+    def _handle_open_diary(self):
+        if self.task is None or not self.task.due_date or self.on_open_diary_date is None:
+            return
+        due_date = self.task.due_date
+        uid = self.user_id
+        cb = self.on_open_diary_date
+        self.destroy()
+        cb(due_date, uid)
+
+    def refresh_theme(self):
+        for widget in self._selectable_widgets:
+            widget.apply_theme()
+
+
+class TaskHistoryDialog(ctk.CTkToplevel):
+    """
+    Janela dedicada e estritamente somente visualização para consultar o histórico
+    completo de alterações e anotações de uma tarefa em ordem cronológica.
+
+    - Exibe todos os registros anteriores em ordem cronológica (mais antigo -> mais recente)
+    - Não oferece nenhuma opção para editar, incluir, alterar ou excluir registros
+    - Adapta a altura de cada anotação ao tamanho do texto e permite selecionar/copiar.
+    """
+
+    def __init__(
+        self,
+        parent,
+        task_service,
+        user_id: int,
+        task_id: int,
+        history_descending: bool = False,
+    ):
+        super().__init__(parent.winfo_toplevel())
+        self.task_service = task_service
+        self.user_id = user_id
+        self.task_id = task_id
+        self.history_descending = bool(history_descending)
+
+        self._selectable_widgets: List[SelectableAutoHeightText] = []
+        self.history_text_widgets: List[SelectableAutoHeightText] = []
+        self.history_entries_displayed = []
+        self.title_widget: Optional[SelectableAutoHeightText] = None
+        self.description_widget: Optional[SelectableAutoHeightText] = None
+        self.task: Optional[Task] = None
+
+        self.title(f"Histórico da Tarefa #{task_id}")
+        self.geometry("860x660")
+        self.minsize(680, 500)
+        self.transient(parent.winfo_toplevel())
+
+        self._icon_photo = None
+        self._apply_icon()
+        self.after(220, self._apply_icon)
+
+        center_modal_on_parent(self, parent.winfo_toplevel(), 860, 660)
+
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1)
+
+        # Barra de cabeçalho fixa
+        self.top_bar = ctk.CTkFrame(
+            self,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        self.top_bar.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 8))
+
+        self.lbl_win_header = ctk.CTkLabel(
+            self.top_bar,
+            text=f"📜 Histórico da Tarefa #{task_id}",
+            font=ctk.CTkFont(size=17, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+            anchor="w",
+        )
+        self.lbl_win_header.pack(side="left", padx=(14, 8), pady=10, fill="x", expand=True)
+
+        self.lbl_readonly_badge = ctk.CTkLabel(
+            self.top_bar,
+            text="🔒 Somente visualização",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=config.COLORS["card_dark_alt"],
+            text_color=config.COLORS["text_muted"],
+            corner_radius=6,
+            padx=10,
+            pady=4,
+        )
+        self.lbl_readonly_badge.pack(side="right", padx=(0, 8), pady=8)
+
+        ctk.CTkButton(
+            self.top_bar,
+            text="Fechar",
+            width=92,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["danger"],
+            text_color=config.COLORS["button_text"],
+            command=self.destroy,
+        ).pack(side="right", padx=(0, 12), pady=8)
+
+        # Conteúdo rolável somente visualização
+        self.scroll = ctk.CTkScrollableFrame(
+            self,
+            fg_color="transparent",
+            corner_radius=0,
+        )
+        self.scroll.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
+
+        self.reload()
+        self.lift()
+        self.focus_force()
+
+    def _apply_icon(self):
+        try:
+            if not self.winfo_exists():
+                return
+            if os.path.isfile(config.ICON_ICO_PATH):
+                self.iconbitmap(config.ICON_ICO_PATH)
+            if os.path.isfile(config.ICON_PNG_PATH):
+                self._icon_photo = tk.PhotoImage(file=config.ICON_PNG_PATH)
+                self.wm_iconphoto(False, self._icon_photo)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _make_pill(parent, text: str, fg_color):
+        pill = ctk.CTkLabel(
+            parent,
+            text=text,
+            font=ctk.CTkFont(size=10, weight="bold"),
+            fg_color=fg_color,
+            text_color="#FFFFFF",
+            corner_radius=6,
+            padx=8,
+            pady=2,
+        )
+        pill.pack(side="left", padx=(0, 6))
+        return pill
+
+    def reload(self):
+        """Recarrega o histórico completo da tarefa em modo estritamente somente visualização."""
+        if not self.winfo_exists():
+            return
+
+        self.task = self.task_service.get_task_by_id(
+            self.task_id, self.user_id, include_details=True
+        )
+        for child in self.scroll.winfo_children():
+            child.destroy()
+        self._selectable_widgets.clear()
+        self.history_text_widgets.clear()
+        self.history_entries_displayed = []
+        self.title_widget = None
+        self.description_widget = None
+
+        if self.task is None:
+            ctk.CTkLabel(
+                self.scroll,
+                text="Esta tarefa não foi encontrada ou já foi excluída.",
+                font=ctk.CTkFont(size=14, weight="bold"),
+                text_color=config.COLORS["text_muted"],
+            ).pack(pady=40)
+            return
+
+        task = self.task
+        self.title(f"Histórico da Tarefa #{task.id} — {task.title}")
+        self.lbl_win_header.configure(text=f"📜 Histórico da Tarefa #{task.id}")
+
+        # --- RESUMO DA TAREFA (SOMENTE VISUALIZAÇÃO) ---
+        self.summary_card = ctk.CTkFrame(
+            self.scroll,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        self.summary_card.pack(fill="x", padx=4, pady=(2, 10))
+
+        title_box = ctk.CTkFrame(self.summary_card, fg_color="transparent")
+        title_box.pack(fill="x", padx=12, pady=(10, 6))
+        self.title_widget = SelectableAutoHeightText(
+            title_box,
+            text=task.title,
+            bg_token=config.COLORS["card_dark"],
+            fg_token=config.COLORS["text_dark"],
+            font_size=13,
+            font_weight="bold",
+            min_lines=1,
+        )
+        self.title_widget.pack(fill="x", expand=True)
+        self._selectable_widgets.append(self.title_widget)
+
+        badges_row = ctk.CTkFrame(self.summary_card, fg_color="transparent")
+        badges_row.pack(fill="x", padx=14, pady=(0, 8))
+
+        self._make_pill(
+            badges_row,
+            f"{TASK_STATUS_ICONS.get(task.status, '•')} {task.status_label}",
+            TASK_STATUS_COLORS.get(task.status, ("#2563EB", "#3B82F6")),
+        )
+        self._make_pill(
+            badges_row,
+            f"{TASK_PRIORITY_ICONS.get(task.priority, '🔵')} Prioridade {task.priority_label}",
+            TASK_PRIORITY_COLORS.get(task.priority, ("#2563EB", "#3B82F6")),
+        )
+        if task.category:
+            self._make_pill(badges_row, f"🏷️ {task.category}", ("#475569", "#475569"))
+
+        total_reg = len(task.history)
+        reg_lbl = "registro" if total_reg == 1 else "registros"
+        self._make_pill(badges_row, f"📝 {total_reg} {reg_lbl}", ("#0284C7", "#0EA5E9"))
+
+        meta_grid = ctk.CTkFrame(self.summary_card, fg_color="transparent")
+        meta_grid.pack(fill="x", padx=14, pady=(0, 10))
+        for col_i in range(4):
+            meta_grid.grid_columnconfigure(col_i, weight=1)
+
+        meta_items = [
+            ("📅 Cadastro:", task.created_at_br or "-"),
+            ("🚀 Início:", task.start_date_br or "-"),
+            ("🎯 Data prevista:", task.due_display),
+            (
+                "✅ Concluída em:" if task.completed_at else "🕒 Última atualização:",
+                task.completed_at_br if task.completed_at else (task.last_update_br or "-"),
+            ),
+        ]
+        for idx, (lbl_k, lbl_v) in enumerate(meta_items):
+            cell = ctk.CTkFrame(meta_grid, fg_color="transparent")
+            cell.grid(row=0, column=idx, sticky="ew", padx=(0, 8), pady=2)
+            ctk.CTkLabel(
+                cell,
+                text=lbl_k,
+                font=ctk.CTkFont(size=10, weight="bold"),
+                text_color=config.COLORS["text_muted"],
+                anchor="w",
+            ).pack(anchor="w")
+            ctk.CTkLabel(
+                cell,
+                text=lbl_v,
+                font=ctk.CTkFont(size=11),
+                text_color=config.COLORS["text_dark"],
+                anchor="w",
+            ).pack(anchor="w")
+
+        if task.description:
+            desc_box = ctk.CTkFrame(
+                self.summary_card,
+                corner_radius=8,
+                fg_color=config.COLORS["card_dark_alt"],
+                border_width=1,
+                border_color=config.COLORS["border_dark"],
+            )
+            desc_box.pack(fill="x", padx=14, pady=(0, 12))
+            ctk.CTkLabel(
+                desc_box,
+                text="Descrição inicial:",
+                font=ctk.CTkFont(size=10, weight="bold"),
+                text_color=config.COLORS["text_muted"],
+                anchor="w",
+            ).pack(fill="x", padx=10, pady=(6, 0))
+            self.description_widget = SelectableAutoHeightText(
+                desc_box,
+                text=task.description,
+                bg_token=config.COLORS["card_dark_alt"],
+                fg_token=config.COLORS["text_dark"],
+                font_size=10,
+                min_lines=1,
+            )
+            self.description_widget.pack(fill="x", expand=True, padx=8, pady=(2, 8))
+            self._selectable_widgets.append(self.description_widget)
+
+        # --- LINHA DO TEMPO CRONOLÓGICA (SOMENTE VISUALIZAÇÃO) ---
+        self.history_card = ctk.CTkFrame(
+            self.scroll,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        self.history_card.pack(fill="x", padx=4, pady=(0, 8))
+
+        hist_hdr = ctk.CTkFrame(self.history_card, fg_color="transparent")
+        hist_hdr.pack(fill="x", padx=14, pady=(12, 4))
+
+        ctk.CTkLabel(
+            hist_hdr,
+            text=f"🕒 Linha do Tempo de Alterações e Anotações ({total_reg})",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+        ).pack(side="left")
+
+        order_lbl = "Mais recentes ↓" if self.history_descending else "Cronológico ↑"
+        self.btn_order = ctk.CTkButton(
+            hist_hdr,
+            text=order_lbl,
+            width=124,
+            height=26,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["border_dark"],
+            text_color=config.COLORS["text_muted"],
+            command=self._toggle_history_order,
+        )
+        self.btn_order.pack(side="right")
+
+        self.btn_copy_all = ctk.CTkButton(
+            hist_hdr,
+            text="📋 Copiar Tudo",
+            width=108,
+            height=26,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["primary"],
+            text_color=config.COLORS["button_text"],
+            command=self.copy_full_history,
+        )
+        self.btn_copy_all.pack(side="right", padx=(0, 6))
+
+        ctk.CTkLabel(
+            self.history_card,
+            text=(
+                "Visualização integral em modo somente leitura: não é possível editar, "
+                "alterar ou excluir registros. Selecione qualquer trecho ou use Copiar."
+            ),
+            font=ctk.CTkFont(size=11),
+            text_color=config.COLORS["text_muted"],
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(0, 8))
+
+        indexed_entries = list(enumerate(task.history, start=1))
+        if self.history_descending:
+            indexed_entries.reverse()
+        self.history_entries_displayed = [entry for _, entry in indexed_entries]
+
+        if not indexed_entries:
+            ctk.CTkLabel(
+                self.history_card,
+                text="Nenhum registro encontrado no histórico desta tarefa.",
+                font=ctk.CTkFont(size=12, slant="italic"),
+                text_color=config.COLORS["text_muted"],
+            ).pack(padx=14, pady=(8, 18))
+        else:
+            timeline = ctk.CTkFrame(self.history_card, fg_color="transparent")
+            timeline.pack(fill="x", padx=14, pady=(0, 14))
+            timeline.grid_columnconfigure(0, weight=1)
+
+            for row_idx, (seq_num, entry) in enumerate(indexed_entries):
+                st_key = normalize_status(entry.status_at_time)
+                st_color = TASK_STATUS_COLORS.get(st_key, ("#2563EB", "#3B82F6"))
+
+                item_card = ctk.CTkFrame(
+                    timeline,
+                    corner_radius=9,
+                    fg_color=config.COLORS["card_dark_alt"],
+                    border_width=1,
+                    border_color=config.COLORS["border_dark"],
+                )
+                item_card.grid(row=row_idx, column=0, sticky="ew", pady=4)
+
+                dot_bar = ctk.CTkFrame(item_card, width=4, corner_radius=2, fg_color=st_color)
+                dot_bar.pack(side="left", fill="y", padx=(7, 9), pady=8)
+
+                item_body = ctk.CTkFrame(item_card, fg_color="transparent")
+                item_body.pack(side="left", fill="both", expand=True, padx=(0, 10), pady=8)
+
+                item_top = ctk.CTkFrame(item_body, fg_color="transparent")
+                item_top.pack(fill="x", pady=(0, 4))
+
+                ctk.CTkLabel(
+                    item_top,
+                    text=f"#{seq_num}",
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    fg_color=config.COLORS["card_dark"],
+                    text_color=config.COLORS["text_muted"],
+                    corner_radius=5,
+                    padx=6,
+                    pady=1,
+                ).pack(side="left", padx=(0, 6))
+
+                ctk.CTkLabel(
+                    item_top,
+                    text=f"🕒 {entry.created_at_br}",
+                    font=ctk.CTkFont(size=11, weight="bold"),
+                    text_color=config.COLORS["text_muted"],
+                ).pack(side="left")
+
+                note_view = SelectableAutoHeightText(
+                    item_body,
+                    text=entry.note,
+                    bg_token=config.COLORS["card_dark_alt"],
+                    fg_token=config.COLORS["text_dark"],
+                    font_size=10,
+                    min_lines=1,
+                )
+
+                btn_copy = ctk.CTkButton(
+                    item_top,
+                    text="📋 Copiar",
+                    width=78,
+                    height=22,
+                    corner_radius=5,
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    fg_color=config.COLORS["card_dark"],
+                    hover_color=config.COLORS["primary"],
+                    text_color=config.COLORS["button_text"],
+                )
+                btn_copy.configure(
+                    command=lambda nv=note_view, b=btn_copy: self._copy_history_widget(nv, b)
+                )
+                btn_copy.pack(side="right", padx=(6, 0))
+
+                ctk.CTkLabel(
+                    item_top,
+                    text=entry.status_label,
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    fg_color=st_color,
+                    text_color="#FFFFFF",
+                    corner_radius=5,
+                    padx=7,
+                    pady=1,
+                ).pack(side="right")
+
+                note_view.pack(fill="x", expand=True, pady=(2, 0))
+                self._selectable_widgets.append(note_view)
+                self.history_text_widgets.append(note_view)
+
+        self.after(30, self._adjust_all_text_heights)
+
+    def _adjust_all_text_heights(self):
+        for widget in self._selectable_widgets:
+            widget.adjust_height()
+
+    def _toggle_history_order(self):
+        self.history_descending = not self.history_descending
+        self.reload()
+
+    def _copy_history_widget(self, widget: SelectableAutoHeightText, button=None):
+        widget.copy_all()
+        if button is not None:
+            try:
+                if button.winfo_exists():
+                    button.configure(text="✅ Copiado")
+                    self.after(
+                        1200,
+                        lambda b=button: b.configure(text="📋 Copiar") if b.winfo_exists() else None,
+                    )
+            except Exception:
+                pass
+
+    def copy_full_history(self):
+        """Copia todo o histórico exibido (somente leitura) formatado para a área de transferência."""
+        if self.task is None:
+            return
+        lines = [f"Tarefa #{self.task.id}: {self.task.title}", ""]
+        indexed = list(enumerate(self.task.history, start=1))
+        if self.history_descending:
+            indexed.reverse()
+        for seq_num, entry in indexed:
+            lines.append(f"#{seq_num} [{entry.created_at_br}] ({entry.status_label})")
+            lines.append(entry.note)
+            lines.append("")
+        full_text = "\n".join(lines).strip()
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(full_text)
+        except Exception:
+            pass
+        if hasattr(self, "btn_copy_all") and self.btn_copy_all.winfo_exists():
+            try:
+                self.btn_copy_all.configure(text="✅ Copiado")
+                self.after(
+                    1200,
+                    lambda: (
+                        self.btn_copy_all.configure(text="📋 Copiar Tudo")
+                        if hasattr(self, "btn_copy_all") and self.btn_copy_all.winfo_exists()
+                        else None
+                    ),
+                )
+            except Exception:
+                pass
+
+    def refresh_theme(self):
+        for widget in self._selectable_widgets:
+            widget.apply_theme()

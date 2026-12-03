@@ -1,4 +1,5 @@
 import os
+import tkinter as tk
 import customtkinter as ctk
 from PIL import Image
 from typing import Callable, Optional
@@ -39,7 +40,7 @@ class LoginView(ctk.CTkFrame):
         else:
             self._build_login_ui()
 
-    def _build_login_ui(self):
+    def _build_login_ui(self, prefill_saved: bool = True):
         # Limpa widgets do card
         for widget in self.center_card.winfo_children():
             widget.destroy()
@@ -149,6 +150,24 @@ class LoginView(ctk.CTkFrame):
         )
         self.btn_toggle_pass.pack(side="right", padx=(8, 0))
 
+        # Flag opcional para salvar usuário e senha na tela de login
+        self.remember_credentials_var = tk.BooleanVar(value=False)
+        self.chk_remember_login = ctk.CTkCheckBox(
+            self.center_card,
+            text="Salvar usuário e senha",
+            variable=self.remember_credentials_var,
+            font=ctk.CTkFont(size=12),
+            text_color=config.COLORS["text_muted"],
+            checkbox_width=20,
+            checkbox_height=20,
+            corner_radius=5,
+            border_width=2,
+            fg_color=config.COLORS["primary"],
+            hover_color=config.COLORS["primary_hover"],
+            command=self._on_remember_toggled,
+        )
+        self.chk_remember_login.pack(anchor="w", padx=40, pady=(10, 4))
+
         # Mensagem de Erro
         self.lbl_error = ctk.CTkLabel(
             self.center_card,
@@ -193,7 +212,22 @@ class LoginView(ctk.CTkFrame):
         )
         self.btn_register.pack(fill="x", padx=40, pady=(0, 24))
 
-        self.entry_username.focus_set()
+        # Preenche usuário e senha salvos SOMENTE quando a flag estiver marcada
+        if prefill_saved:
+            remember, saved_user, saved_pass = self.auth_service.get_saved_login_credentials()
+            if remember and saved_user and saved_pass:
+                self.entry_username.delete(0, "end")
+                self.entry_username.insert(0, saved_user)
+                self.entry_password.delete(0, "end")
+                self.entry_password.insert(0, saved_pass)
+                self.remember_credentials_var.set(True)
+                self.entry_password.focus_set()
+            else:
+                self.remember_credentials_var.set(False)
+                self.entry_username.focus_set()
+        else:
+            self.remember_credentials_var.set(False)
+            self.entry_username.focus_set()
 
     def _build_initial_admin_ui(self):
         for widget in self.center_card.winfo_children():
@@ -274,14 +308,24 @@ class LoginView(ctk.CTkFrame):
             self.entry_password.configure(show="•")
             self.btn_toggle_pass.configure(text="Ver")
 
+    def _on_remember_toggled(self):
+        """Ao desmarcar a flag na tela de login, remove imediatamente os dados salvos."""
+        if not self.remember_credentials_var.get():
+            self.auth_service.clear_saved_login_credentials()
+
     def _handle_login(self):
         username = self.entry_username.get().strip()
         password = self.entry_password.get()
 
         user, msg = self.auth_service.authenticate(username, password)
         if not user:
-            self.lbl_error.configure(text=msg)
+            self.lbl_error.configure(text=msg, text_color=config.COLORS["danger"])
             return
+
+        if self.remember_credentials_var.get():
+            self.auth_service.save_login_credentials(user.username, password)
+        else:
+            self.auth_service.clear_saved_login_credentials()
 
         self.lbl_error.configure(text="")
         self.on_login_success(user)
@@ -417,7 +461,7 @@ class LoginView(ctk.CTkFrame):
             return
 
         # Cadastro realizado com sucesso: retorna à tela de login já com o usuário preenchido
-        self._build_login_ui()
+        self._build_login_ui(prefill_saved=False)
         self.entry_username.delete(0, "end")
         self.entry_username.insert(0, username)
         self.entry_password.focus_set()

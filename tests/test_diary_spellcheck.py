@@ -127,7 +127,7 @@ class TestDiarySpellCheckIntegration(unittest.TestCase):
         self.assertTrue(perform_undo(self.view.txt_content))
         self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), "Registro: ")
 
-    def test_ctrl_space_corrects_end_of_text_and_completes_suggestions(self):
+    def test_ctrl_space_shows_suggestions_popup_and_replaces_only_on_confirm(self):
         if not self.spell_service.is_available:
             self.skipTest("Windows Spell Checking API não disponível.")
 
@@ -135,8 +135,9 @@ class TestDiarySpellCheckIntegration(unittest.TestCase):
         from utils.rich_text import TAG_BOLD
 
         tb = self.view.txt_content._textbox
+        assist = self.view.editor_assist
 
-        # 1. Erro ortográfico colado no cursor no fim do texto (preservando negrito)
+        # 1. Erro ortográfico sob o cursor: Ctrl+Space abre lista SEM substituir automaticamente
         self.view.txt_content.delete("1.0", "end")
         self.view.txt_content.insert("1.0", "Hoje fui ao mercadu")
         tb.tag_add("sel", "1.12", "1.19")
@@ -145,43 +146,94 @@ class TestDiarySpellCheckIntegration(unittest.TestCase):
         tb.mark_set("insert", "end-1c")
         reset_undo_stack(self.view.txt_content)
 
-        res1 = self.view.editor_assist.trigger_smart_complete_or_correct()
-        self.assertIsNotNone(res1)
+        options = assist.trigger_smart_complete_or_correct()
+        self.root.update()
+        self.assertIsNotNone(options)
+        self.assertTrue(assist.is_popup_open)
+        self.assertIn("mercado", [o.lower() for o in options])
+        # Texto original ainda NÃO foi substituído antes da confirmação do usuário
+        self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), "Hoje fui ao mercadu")
+
+        # Cancelar com Esc fecha a lista sem alterar o texto
+        assist.close_popup()
+        self.root.update()
+        self.assertFalse(assist.is_popup_open)
+        self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), "Hoje fui ao mercadu")
+        self.assertFalse(bool(tb.tag_ranges(assist.TARGET_HIGHLIGHT_TAG)))
+
+        # Reabre Ctrl+Space, seleciona 'mercado' e confirma (Enter) preservando negrito e Undo
+        options = assist.trigger_smart_complete_or_correct()
+        self.root.update()
+        self.assertTrue(assist.is_popup_open)
+        mercado_idx = [o.lower() for o in options].index("mercado")
+        assist.select_option(mercado_idx)
+        applied = assist.confirm_selection()
+        self.root.update()
+
+        self.assertFalse(assist.is_popup_open)
+        self.assertEqual(applied, ("mercadu", "mercado"))
         self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), "Hoje fui ao mercado")
         self.assertIn(TAG_BOLD, tb.tag_names("1.13"))
 
-        # Ctrl+Z desfaz a correção do Ctrl+Space
+        # Ctrl+Z desfaz a substituição confirmada
         self.assertTrue(perform_undo(self.view.txt_content))
         self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), "Hoje fui ao mercadu")
 
-        # 2. Erro ortográfico no fim do texto seguido de ponto final e espaço
+        # 2. Erro ortográfico imediatamente antes de ponto e espaço: exibe lista e preserva pontuação
         self.view.txt_content.delete("1.0", "end")
         self.view.txt_content.insert("1.0", "Favor revisar o relatorio. ")
         tb.mark_set("insert", "end-1c")
         reset_undo_stack(self.view.txt_content)
 
-        res2 = self.view.editor_assist.trigger_smart_complete_or_correct()
-        self.assertIsNotNone(res2)
+        options2 = assist.trigger_smart_complete_or_correct()
+        self.root.update()
+        self.assertTrue(assist.is_popup_open)
+        self.assertIsNotNone(options2)
+        self.assertIn("relatório", [o.lower() for o in options2])
+        self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), "Favor revisar o relatorio. ")
+
+        rel_idx = [o.lower() for o in options2].index("relatório")
+        assist.select_option(rel_idx)
+        assist.confirm_selection()
+        self.root.update()
         self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), "Favor revisar o relatório. ")
 
-        # 3. Completar palavra sugerida pelo corretor e ciclar sugestões com segundo Ctrl+Space
+        # 3. Seleção de opção alternativa na lista com ↑/↓ (ex.: escolher 2ª sugestão em vez da 1ª)
         self.view.txt_content.delete("1.0", "end")
         self.view.txt_content.insert("1.0", "Muito obrigad")
         tb.mark_set("insert", "end-1c")
         reset_undo_stack(self.view.txt_content)
 
-        res3 = self.view.editor_assist.trigger_smart_complete_or_correct()
-        self.assertIsNotNone(res3)
-        first_applied = self.view.txt_content.get("1.0", "end-1c")
-        self.assertIn(first_applied, ("Muito obrigado", "Muito obrigada"))
+        options3 = assist.trigger_smart_complete_or_correct()
+        self.root.update()
+        self.assertTrue(assist.is_popup_open)
+        self.assertGreaterEqual(len(options3), 2)
+        self.assertEqual(assist.get_selected_index(), 0)
 
-        # Segundo Ctrl+Space consecutivo alterna para a próxima sugestão
-        res3_next = self.view.editor_assist.trigger_smart_complete_or_correct()
-        self.assertIsNotNone(res3_next)
-        second_applied = self.view.txt_content.get("1.0", "end-1c")
-        self.assertNotEqual(second_applied, first_applied)
+        # Move seleção para o segundo item com seta para baixo e confirma com Enter
+        assist.select_next_option()
+        self.assertEqual(assist.get_selected_index(), 1)
+        chosen_word = options3[1]
+        assist.confirm_selection()
+        self.root.update()
+        self.assertEqual(self.view.txt_content.get("1.0", "end-1c"), f"Muito {chosen_word}")
 
-        # 4. Completar frase já escrita anteriormente na nota
+        # 4. Cursor em linha válida NÃO captura erro distante em outro parágrafo
+        self.view.txt_content.delete("1.0", "end")
+        self.view.txt_content.insert("1.0", "Linha antiga com mercadu.\nLinha atual pronta. ")
+        tb.mark_set("insert", "end-1c")
+        reset_undo_stack(self.view.txt_content)
+
+        options_distant = assist.trigger_smart_complete_or_correct()
+        self.root.update()
+        self.assertIsNone(options_distant)
+        self.assertFalse(assist.is_popup_open)
+        self.assertEqual(
+            self.view.txt_content.get("1.0", "end-1c"),
+            "Linha antiga com mercadu.\nLinha atual pronta. ",
+        )
+
+        # 5. Completamento de frase já escrita na nota aparece como opção na lista para confirmar
         self.view.txt_content.delete("1.0", "end")
         self.view.txt_content.insert(
             "1.0",
@@ -190,8 +242,14 @@ class TestDiarySpellCheckIntegration(unittest.TestCase):
         tb.mark_set("insert", "end-1c")
         reset_undo_stack(self.view.txt_content)
 
-        res4 = self.view.editor_assist.trigger_smart_complete_or_correct()
-        self.assertIsNotNone(res4)
+        options4 = assist.trigger_smart_complete_or_correct()
+        self.root.update()
+        self.assertTrue(assist.is_popup_open)
+        self.assertIn("Relatório de Emissão de Nota Fiscal", options4)
+        phrase_idx = options4.index("Relatório de Emissão de Nota Fiscal")
+        assist.select_option(phrase_idx)
+        assist.confirm_selection()
+        self.root.update()
         self.assertEqual(
             self.view.txt_content.get("1.0", "end-1c"),
             "Relatório de Emissão de Nota Fiscal\nRelatório de Emissão de Nota Fiscal",

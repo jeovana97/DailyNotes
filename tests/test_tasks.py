@@ -30,6 +30,11 @@ from services.diary_service import DiaryService
 from services.schedule_service import ScheduleService
 from services.task_service import TaskService
 from utils.notification_utils import parse_toast_protocol_url
+from views.components.task_dialogs import (
+    SelectableAutoHeightText,
+    TaskDetailDialog,
+    TaskHistoryDialog,
+)
 from views.main_window import MainWindow
 
 
@@ -490,19 +495,28 @@ class TestTaskManager(unittest.TestCase):
             self.assertIsNotNone(sched_view)
             self.assertEqual(sched_view.selected_task_id, migrated.id)
 
-            # Registra andamento pela interface
-            sched_view.txt_new_update.insert("1.0", "Atualização gravada pela interface gráfica.")
-            sched_view._handle_add_progress_update(migrated.id)
+            # Abre a nova tela dedicada de detalhes e registra andamento por ela
+            detail_dlg = sched_view.open_task_details(migrated.id)
+            app.update()
+            self.assertIsInstance(detail_dlg, TaskDetailDialog)
+            detail_dlg.txt_new_update.insert("1.0", "Atualização gravada pela interface gráfica.")
+            detail_dlg._handle_add_progress_update()
             app.update()
 
-            # Altera status pela listagem
+            # Altera status pela listagem e verifica sincronização
             sched_view._handle_inline_status_change(migrated.id, "Em andamento")
             app.update()
+            self.assertEqual(detail_dlg.task.status, "em_andamento")
 
-            # Testa alternância de tema claro/escuro sem erros
+            # Testa alternância de tema claro/escuro com a janela de detalhes aberta sem erros
             ctk.set_appearance_mode("light")
+            sched_view.refresh_theme()
             app.update()
             ctk.set_appearance_mode("dark")
+            sched_view.refresh_theme()
+            app.update()
+
+            detail_dlg.destroy()
             app.update()
 
             # Abre o diário a partir da data da tarefa
@@ -575,6 +589,263 @@ class TestTaskManager(unittest.TestCase):
             self.assertEqual(fk_errors, [])
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Critério 13: Grid adaptativo com última anotação, Tela de Detalhes
+    #              dedicada (Informações Gerais somente visualização) e
+    #              Histórico adaptativo selecionável/copiável
+    # ------------------------------------------------------------------
+    def test_13_task_grid_auto_resize_selectable_history_and_detail_window(self):
+        long_last_note = (
+            "Última anotação longa registrada no andamento:\n"
+            "Linha 2 com detalhes completos do atendimento ao cliente e protocolo #98765.\n"
+            "Linha 3 com passos executados para homologação e validação final no ambiente de produção.\n"
+            "Linha 4 confirmando que o texto integral deve aparecer sem cortes no grid e no histórico."
+        )
+        short_note = "Anotação curta."
+
+        task, msg = self.task_service.create_task(
+            user_id=self.user.id,
+            title="Tarefa com Título Extenso para Validar Adaptação Automática no Grid Principal",
+            description="Descrição inicial da tarefa que deve ficar protegida em modo somente visualização.",
+            due_date="2026-12-10",
+            due_time="14:00",
+            priority="alta",
+            category="Operações",
+        )
+        self.assertIsNotNone(task, msg)
+
+        self.task_service.add_progress_update(task.id, self.user.id, short_note)
+        self.task_service.add_progress_update(task.id, self.user.id, long_last_note)
+
+        app = MainWindow(db_path=self.db_path)
+        try:
+            app.update()
+            app._on_login_success(self.user)
+            app.update()
+            app.navigate_to("schedules")
+            app.update()
+
+            sched_view = app.active_view
+            self.assertIsNotNone(sched_view)
+
+            # 1. Grid de todas as tarefas ocupa toda a tela (sem painel lateral fixo)
+            self.assertFalse(hasattr(sched_view, "detail_panel"))
+            self.assertIn(task.id, sched_view._card_last_note_labels)
+
+            # Exibe a última anotação completa (sem truncar em 48 caracteres)
+            last_note_lbl = sched_view._card_last_note_labels[task.id]
+            self.assertEqual(last_note_lbl.cget("text"), long_last_note)
+            self.assertGreaterEqual(int(last_note_lbl.cget("wraplength")), 260)
+
+            # 2. Ao abrir a tarefa, abre uma nova janela dedicada (TaskDetailDialog)
+            detail_dlg = sched_view.open_task_details(task.id)
+            app.update()
+            detail_dlg.update()
+            detail_dlg._adjust_all_text_heights()
+            detail_dlg.update()
+
+            self.assertIsInstance(detail_dlg, TaskDetailDialog)
+            self.assertTrue(detail_dlg.winfo_exists())
+
+            # Informações Gerais devem ser estritamente somente visualização
+            self.assertIn("Somente visualização", detail_dlg.lbl_readonly_badge.cget("text"))
+            self.assertIsInstance(detail_dlg.title_widget, SelectableAutoHeightText)
+            self.assertIsInstance(detail_dlg.description_widget, SelectableAutoHeightText)
+            self.assertEqual(str(detail_dlg.title_widget.text.cget("state")), "disabled")
+            self.assertEqual(str(detail_dlg.description_widget.text.cget("state")), "disabled")
+
+            # Garante que não há nenhum campo editável dentro do card de Informações Gerais
+            def _collect_descendants(widget):
+                out = []
+                for child in widget.winfo_children():
+                    out.append(child)
+                    out.extend(_collect_descendants(child))
+                return out
+
+            info_descendants = _collect_descendants(detail_dlg.info_card)
+            self.assertFalse(
+                any(isinstance(w, (ctk.CTkEntry, ctk.CTkTextbox)) for w in info_descendants)
+            )
+
+            # Tentativa de inserção direta no widget protegido não altera seu conteúdo
+            before_desc = detail_dlg.description_widget.text.get("1.0", "end-1c")
+            detail_dlg.description_widget.text.insert("end", "ALTERACAO_INDEVIDA")
+            after_desc = detail_dlg.description_widget.text.get("1.0", "end-1c")
+            self.assertEqual(before_desc, after_desc)
+
+            # 3. Histórico adaptativo ao tamanho do texto e selecionável/copiável
+            self.assertEqual(len(detail_dlg.history_text_widgets), 3)
+            short_widget = next(
+                w for w in detail_dlg.history_text_widgets if w.content == short_note
+            )
+            long_widget = next(
+                w for w in detail_dlg.history_text_widgets if w.content == long_last_note
+            )
+
+            self.assertEqual(str(short_widget.text.cget("state")), "disabled")
+            self.assertEqual(str(long_widget.text.cget("state")), "disabled")
+
+            short_h = int(short_widget.text.cget("height"))
+            long_h = int(long_widget.text.cget("height"))
+            self.assertGreater(long_h, short_h)
+            self.assertGreaterEqual(long_h, 4)
+
+            # Seleção parcial + cópia (Ctrl+C / _copy_selection)
+            long_widget.text.tag_remove("sel", "1.0", "end")
+            long_widget.text.tag_add("sel", "1.0", "1.14")
+            long_widget._copy_selection()
+            self.assertEqual(detail_dlg.clipboard_get(), long_last_note[:14])
+
+            # Cópia completa da anotação
+            long_widget.copy_all()
+            self.assertEqual(detail_dlg.clipboard_get(), long_last_note)
+
+            # Opções de edição na nova tela atualizam também o grid principal
+            detail_dlg._handle_status_change("Em andamento")
+            app.update()
+            self.assertEqual(detail_dlg.task.status, "em_andamento")
+
+            # Nova anotação registrada pela tela de detalhes atualiza a última anotação no grid
+            newest_note = "Nova anotação registrada na tela de detalhes para refletir no grid."
+            detail_dlg.txt_new_update.insert("1.0", newest_note)
+            detail_dlg._handle_add_progress_update()
+            app.update()
+            self.assertEqual(
+                sched_view._card_last_note_labels[task.id].cget("text"),
+                newest_note,
+            )
+
+            detail_dlg.destroy()
+            app.update()
+        finally:
+            app.destroy()
+
+    # ------------------------------------------------------------------
+    # Critério 14: Botão específico de Histórico no card e tela dedicada
+    #              em ordem cronológica estritamente somente visualização
+    # ------------------------------------------------------------------
+    def test_14_task_history_button_and_readonly_chronological_dialog(self):
+        task, msg = self.task_service.create_task(
+            user_id=self.user.id,
+            title="Tarefa com Histórico Cronológico Completo",
+            description="Descrição inicial preservada para consulta no histórico.",
+            due_date="2026-12-15",
+            priority="media",
+            category="Auditoria",
+        )
+        self.assertIsNotNone(task, msg)
+
+        self.task_service.add_progress_update(
+            task.id, self.user.id, "Passo 1: levantamento inicial realizado.", new_status="em_andamento"
+        )
+        self.task_service.add_progress_update(
+            task.id, self.user.id, "Passo 2: revisão técnica aprovada pela equipe."
+        )
+        self.task_service.add_progress_update(
+            task.id, self.user.id, "Passo 3: entrega validada e concluída.", new_status="concluida"
+        )
+
+        app = MainWindow(db_path=self.db_path)
+        try:
+            app.update()
+            app._on_login_success(self.user)
+            app.update()
+            app.navigate_to("schedules")
+            app.update()
+
+            sched_view = app.active_view
+            self.assertIsNotNone(sched_view)
+
+            # 1. Botão específico "Histórico" presente no card, à esquerda do status e de "Detalhes"
+            self.assertIn(task.id, sched_view._card_history_buttons)
+            btn_hist = sched_view._card_history_buttons[task.id]
+            self.assertIn("Histórico", btn_hist.cget("text"))
+
+            controls_children = btn_hist.master.winfo_children()
+            self.assertEqual(controls_children[0], btn_hist)
+            self.assertIsInstance(controls_children[1], ctk.CTkOptionMenu)
+            self.assertIn("Detalhes", controls_children[2].cget("text"))
+
+            # 2. Acionar o botão abre a janela dedicada de histórico (sem abrir tela de edição)
+            btn_hist.invoke()
+            app.update()
+
+            hist_dlg = sched_view._history_dialog
+            self.assertIsInstance(hist_dlg, TaskHistoryDialog)
+            self.assertTrue(hist_dlg.winfo_exists())
+            self.assertIsNone(sched_view._detail_dialog)
+
+            hist_dlg.update()
+            hist_dlg._adjust_all_text_heights()
+            hist_dlg.update()
+
+            # 3. Exibe todas as entradas anteriores em ordem cronológica crescente
+            expected_notes = [
+                "Tarefa cadastrada.",
+                "Passo 1: levantamento inicial realizado.",
+                "Passo 2: revisão técnica aprovada pela equipe.",
+                "Passo 3: entrega validada e concluída.",
+            ]
+            displayed_notes = [w.content for w in hist_dlg.history_text_widgets]
+            self.assertEqual(displayed_notes, expected_notes)
+            self.assertFalse(hist_dlg.history_descending)
+
+            # 4. Estritamente somente visualização: zero campos de edição e zero ações destrutivas
+            self.assertIn("Somente visualização", hist_dlg.lbl_readonly_badge.cget("text"))
+
+            def _collect_descendants(widget):
+                out = []
+                for child in widget.winfo_children():
+                    out.append(child)
+                    out.extend(_collect_descendants(child))
+                return out
+
+            all_descendants = _collect_descendants(hist_dlg)
+            self.assertFalse(
+                any(
+                    isinstance(w, (ctk.CTkEntry, ctk.CTkTextbox, ctk.CTkOptionMenu, ctk.CTkComboBox))
+                    for w in all_descendants
+                )
+            )
+
+            forbidden_btn_words = ("Editar", "Excluir", "Registrar", "Concluir", "Reabrir", "Salvar")
+            for w in all_descendants:
+                if isinstance(w, ctk.CTkButton):
+                    txt = str(w.cget("text"))
+                    for forbidden in forbidden_btn_words:
+                        self.assertNotIn(forbidden, txt)
+
+            # Todos os campos de texto do histórico permanecem bloqueados contra edição
+            for w in hist_dlg.history_text_widgets:
+                self.assertEqual(str(w.text.cget("state")), "disabled")
+                before = w.text.get("1.0", "end-1c")
+                w.text.insert("end", "EDICAO_PROIBIDA")
+                w.text.delete("1.0", "end")
+                self.assertEqual(w.text.get("1.0", "end-1c"), before)
+
+            # Cópia completa (somente leitura) funciona preservando integridade no banco
+            hist_dlg.copy_full_history()
+            copied = hist_dlg.clipboard_get()
+            for expected in expected_notes:
+                self.assertIn(expected, copied)
+
+            # Alternância de tema com a janela de histórico aberta
+            ctk.set_appearance_mode("light")
+            sched_view.refresh_theme()
+            app.update()
+            ctk.set_appearance_mode("dark")
+            sched_view.refresh_theme()
+            app.update()
+
+            hist_dlg.destroy()
+            app.update()
+        finally:
+            app.destroy()
+
+        # Garante que nenhuma entrada foi alterada ou removida no banco
+        persisted = self.task_service.get_task_by_id(task.id, self.user.id, include_details=True)
+        self.assertEqual([h.note for h in persisted.history], expected_notes)
 
 
 if __name__ == "__main__":

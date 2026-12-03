@@ -12,6 +12,7 @@ from services.note_service import NoteService
 from services.import_service import ImportService, ConflictResolution
 from services.spellcheck_service import WindowsSpellCheckService
 from views.components.dialogs import UnsavedChangesDialog, show_message, ask_confirmation
+from views.components.in_note_find_bar import InNoteFindBar
 from views.components.responsive_toolbar import ResponsiveToolbar
 from utils.rich_text import (
     RichTextController,
@@ -767,28 +768,118 @@ class NotesView(ctk.CTkFrame):
         else:
             self._prepare_blank_note(folder_id=initial_folder_id)
 
-        # Vincula atalho Ctrl+S e F3 / Shift+F3
+        # Vincula atalhos Ctrl+S, Ctrl+F, F3 / Shift+F3 e Esc
         self.txt_content.bind("<Control-s>", lambda e: (self.save_current_note(), "break")[1])
         self.txt_content.bind("<Control-S>", lambda e: (self.save_current_note(), "break")[1])
+        self.txt_content.bind("<Control-f>", self._on_ctrl_f)
+        self.txt_content.bind("<Control-F>", self._on_ctrl_f)
+        self.txt_content._textbox.bind("<Control-f>", self._on_ctrl_f)
+        self.txt_content._textbox.bind("<Control-F>", self._on_ctrl_f)
         self.txt_content._textbox.bind("<F3>", lambda e: (self._next_search_match(), "break")[1])
         self.txt_content._textbox.bind("<Shift-F3>", lambda e: (self._prev_search_match(), "break")[1])
+        self.txt_content._textbox.bind("<Escape>", self._on_escape_key, add="+")
         self.entry_title.bind("<Control-s>", lambda e: (self.save_current_note(), "break")[1])
         self.entry_title.bind("<Control-S>", lambda e: (self.save_current_note(), "break")[1])
+        self.entry_title.bind("<Control-f>", self._on_ctrl_f)
+        self.entry_title.bind("<Control-F>", self._on_ctrl_f)
         try:
             top = self.winfo_toplevel()
-            top.bind("<Control-s>", lambda e: (self._on_ctrl_s_global(), "break")[1])
-            top.bind("<Control-S>", lambda e: (self._on_ctrl_s_global(), "break")[1])
-            top.bind("<F3>", lambda e: (self._next_search_match(), "break")[1])
-            top.bind("<Shift-F3>", lambda e: (self._prev_search_match(), "break")[1])
+            top.bind("<Control-s>", self._on_toplevel_ctrl_s)
+            top.bind("<Control-S>", self._on_toplevel_ctrl_s)
+            if not getattr(top, "_handles_global_find_shortcuts", False):
+                top.bind("<Control-f>", self._on_toplevel_ctrl_f, add="+")
+                top.bind("<Control-F>", self._on_toplevel_ctrl_f, add="+")
+                top.bind("<F3>", self._on_toplevel_f3_next, add="+")
+                top.bind("<Shift-F3>", self._on_toplevel_f3_prev, add="+")
+                top.bind("<Escape>", self._on_toplevel_escape, add="+")
         except Exception:
             pass
 
     def _on_ctrl_s_global(self):
         try:
-            if self.winfo_exists():
+            if self.winfo_exists() and self.winfo_ismapped():
                 self.save_current_note()
         except Exception:
             pass
+
+    def _on_toplevel_ctrl_s(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped():
+                self.save_current_note()
+                return "break"
+        except Exception:
+            pass
+        return None
+
+    def open_find_bar(self, initial_query: Optional[str] = None):
+        """Abre a barra de pesquisa rápida (Ctrl + F) dentro da nota atualmente aberta."""
+        if hasattr(self, "find_bar") and self.find_bar.winfo_exists():
+            self.find_bar.open(initial_query=initial_query)
+
+    def close_find_bar(self, restore_focus: bool = True):
+        """Fecha a barra de pesquisa rápida dentro da nota."""
+        if hasattr(self, "find_bar") and self.find_bar.winfo_exists() and self.find_bar.is_open:
+            self.find_bar.close(restore_focus=restore_focus)
+
+    def _on_find_bar_closed(self):
+        """Restaura o indicador normal da barra de status se havia destaque anterior."""
+        if self.highlight_query:
+            self.highlight_query = ""
+            self._search_matches = []
+            self._current_match_idx = -1
+            if self.active_note is not None:
+                self._update_status_indicator(
+                    saved=not self.has_unsaved_changes,
+                    timestamp=self.active_note.updated_at,
+                )
+
+    def _on_ctrl_f(self, _event=None):
+        self.open_find_bar()
+        return "break"
+
+    def _on_escape_key(self, _event=None):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.close(restore_focus=True)
+            return "break"
+        return None
+
+    def _on_toplevel_ctrl_f(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped():
+                self.open_find_bar()
+                return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_toplevel_f3_next(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped():
+                if (hasattr(self, "find_bar") and self.find_bar.is_open) or self.highlight_query:
+                    self._next_search_match()
+                    return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_toplevel_f3_prev(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped():
+                if (hasattr(self, "find_bar") and self.find_bar.is_open) or self.highlight_query:
+                    self._prev_search_match()
+                    return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_toplevel_escape(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped() and hasattr(self, "find_bar") and self.find_bar.is_open:
+                self.find_bar.close(restore_focus=True)
+                return "break"
+        except Exception:
+            pass
+        return None
 
     def _build_ui(self):
         # Layout de 2 colunas: Painel lateral de Pastas/Notas (col 0) | Editor de Nota (col 1)
@@ -1333,6 +1424,13 @@ class NotesView(ctk.CTkFrame):
             maxundo=-1,
         )
         self.txt_content.pack(fill="both", expand=True, padx=15, pady=(6, 15))
+        self.find_bar = InNoteFindBar(
+            self.editor_container,
+            textbox=self.txt_content,
+            pack_before_widget=self.txt_content,
+            padx=12,
+            on_close=self._on_find_bar_closed,
+        )
         self.txt_content.bind("<KeyRelease>", self._on_field_modified)
         self.txt_content._textbox.bind("<<Paste>>", self._on_paste)
         enable_undo_redo(self.txt_content, on_change_callback=self._on_field_modified)
@@ -2125,6 +2223,8 @@ class NotesView(ctk.CTkFrame):
             if hasattr(self, "rich_text"):
                 self.rich_text.reset()
             reset_undo_stack(self.txt_content)
+            if hasattr(self, "find_bar"):
+                self.find_bar.on_document_changed()
         finally:
             self._suppress_change_events = False
 
@@ -2195,7 +2295,11 @@ class NotesView(ctk.CTkFrame):
 
         self._refresh_tree()
         if preserve_highlight and self.highlight_query:
+            if hasattr(self, "find_bar") and self.find_bar.is_open:
+                self.find_bar.close(restore_focus=False)
             self._apply_search_highlights()
+        elif hasattr(self, "find_bar"):
+            self.find_bar.on_document_changed()
         else:
             clear_search_highlights(self.txt_content)
         return True
@@ -2213,7 +2317,12 @@ class NotesView(ctk.CTkFrame):
             self.txt_content.focus_set()
 
     def _next_search_match(self):
-        if not self.winfo_exists() or not self.highlight_query:
+        if not self.winfo_exists():
+            return
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.next_match()
+            return
+        if not self.highlight_query:
             return
         self._search_matches = highlight_search_matches(self.txt_content, self.highlight_query)
         if not self._search_matches:
@@ -2226,7 +2335,12 @@ class NotesView(ctk.CTkFrame):
         )
 
     def _prev_search_match(self):
-        if not self.winfo_exists() or not self.highlight_query:
+        if not self.winfo_exists():
+            return
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.prev_match()
+            return
+        if not self.highlight_query:
             return
         self._search_matches = highlight_search_matches(self.txt_content, self.highlight_query)
         if not self._search_matches:
@@ -2259,6 +2373,8 @@ class NotesView(ctk.CTkFrame):
 
         self._update_counts()
         self._schedule_spellcheck()
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.refresh_if_open()
 
         curr_title = self.entry_title.get().strip()
         curr_content = self.txt_content.get("1.0", "end-1c")
@@ -3015,6 +3131,10 @@ class NotesView(ctk.CTkFrame):
             command=self._on_clear_syntax_colors_clicked,
         )
         menu.add_separator()
+        menu.add_command(
+            label="🔍 Localizar na Nota (Ctrl+F)",
+            command=self.open_find_bar,
+        )
         menu.add_command(
             label="Selecionar Tudo",
             command=self._select_all_text,

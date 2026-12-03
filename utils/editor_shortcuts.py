@@ -2,19 +2,22 @@
 Atalhos inteligentes para os editores de texto do DailyNotes (Diário, Notas & Pastas e Leitor/Editor):
 - F5: Insere a data e hora atual formatada (DD/MM/AAAA HH:MM) na posição do cursor.
 - Ctrl+Space:
-    1. Completa palavra/frase sugerida pelo corretor ortográfico do Windows, pelo dicionário
-       personalizado ou por frases já digitadas na nota (apertar novamente cicla entre sugestões).
-    2. Corrige automaticamente erro ortográfico sob o cursor ou no fim do texto (inclusive após
-       espaço, pontuação ou quebra de linha).
-Todas as operações são registradas no EditorHistoryManager (suportando Ctrl+Z / Ctrl+Y)
+    Abre uma lista interativa de sugestões (correções ortográficas do Windows, palavras
+    do dicionário personalizado/nota e completamentos de frase) posicionada junto ao cursor,
+    sem substituir automaticamente o texto. O usuário navega com ↑/↓ ou mouse e confirma
+    com Enter, Tab ou clique (ou cancela com Esc sem alterar a nota).
+Todas as operações confirmadas são registradas no EditorHistoryManager (suportando Ctrl+Z / Ctrl+Y)
 e preservam a formatação rica (Fonte, Tamanho, Negrito, Itálico, Sublinhado e Riscado).
 """
 
 import datetime
 import re
+import tkinter as tk
+from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 import customtkinter as ctk
 
+import config
 from utils.editor_history import (
     commit_history_before_action,
     record_history_after_action,
@@ -24,6 +27,19 @@ from utils.text_utils import normalize_text
 # Regex para palavras Unicode (inclui acentos, cedilha e hífen interno)
 _RE_WORD_CHARS = re.compile(r"[^\W\d_]", re.UNICODE)
 _RE_ALL_WORDS = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*", re.UNICODE)
+_RE_TRAILING_GAP = re.compile(r"^[\s.,;:!?()\"'»”\]\}]{1,4}$")
+
+
+@dataclass
+class SuggestionItem:
+    """Representa uma sugestão candidata exibida na lista do Ctrl+Space."""
+
+    replacement: str
+    start_offset: int
+    end_offset: int
+    original: str
+    kind: str = "spelling"  # "spelling" | "word" | "phrase"
+    move_cursor_to_end: bool = True
 
 
 def format_current_datetime_br(now: Optional[datetime.datetime] = None) -> str:
@@ -41,6 +57,12 @@ def _preserve_case(original: str, suggestion: str) -> str:
     if original[0].isupper() and suggestion[0].islower():
         return suggestion[0].upper() + suggestion[1:]
     return suggestion
+
+
+def _resolve_theme_color(color_token, is_dark: bool) -> str:
+    if isinstance(color_token, (tuple, list)):
+        return color_token[1 if is_dark else 0]
+    return str(color_token)
 
 
 def insert_current_datetime(
@@ -117,8 +139,12 @@ class EditorAssistController:
     """
     Controlador acoplado a um CTkTextbox para:
     - F5: Inserir data e hora atual
-    - Ctrl+Space: Completar palavra/frase sugerida e corrigir erro ortográfico (no cursor ou no fim do texto)
+    - Ctrl+Space: Exibir lista interativa de sugestões de palavras/correções para o usuário escolher
+      (com navegação por setas/mouse, confirmação por Enter/Tab/clique e cancelamento por Esc)
     """
+
+    MAX_SUGGESTIONS = 10
+    TARGET_HIGHLIGHT_TAG = "assist_target_highlight"
 
     def __init__(
         self,
@@ -135,8 +161,12 @@ class EditorAssistController:
         self.on_after_spell_change = on_after_spell_change
         self.on_status_feedback = on_status_feedback
 
-        # Estado para alternar (ciclar) entre múltiplas sugestões em pressionamentos consecutivos de Ctrl+Space
-        self._cycle_state: Optional[dict] = None
+        # Estado do popup de sugestões do Ctrl+Space
+        self._popup: Optional[tk.Toplevel] = None
+        self._popup_listbox: Optional[tk.Listbox] = None
+        self._popup_items: List[SuggestionItem] = []
+        self._popup_selected_index: int = 0
+        self._focus_close_timer_id: Optional[str] = None
 
         self._bind_events()
 
@@ -144,19 +174,15 @@ class EditorAssistController:
         self.tb.bind("<F5>", self._on_f5, add="+")
         self.tb.bind("<Control-space>", self._on_ctrl_space)
         self.tb.bind("<Control-Shift-space>", self._on_ctrl_space)
-        self.tb.bind("<KeyPress>", self._on_any_key_press, add="+")
-        self.tb.bind("<ButtonRelease-1>", lambda _e: self._clear_cycle(), add="+")
+        self.tb.bind("<ButtonPress-1>", lambda _e: self.close_popup(restore_focus=False), add="+")
+        self.tb.bind("<Destroy>", lambda _e: self.close_popup(restore_focus=False), add="+")
 
-    def _clear_cycle(self):
-        self._cycle_state = None
-
-    def _on_any_key_press(self, event):
-        keysym = getattr(event, "keysym", "")
-        if keysym in ("Control_L", "Control_R", "Shift_L", "Shift_R"):
-            return
-        if (event.state & 0x4) and keysym == "space":
-            return
-        self._cycle_state = None
+    @property
+    def is_popup_open(self) -> bool:
+        try:
+            return self._popup is not None and bool(self._popup.winfo_exists())
+        except Exception:
+            return False
 
     def _is_editable(self) -> bool:
         try:
@@ -165,7 +191,7 @@ class EditorAssistController:
             return False
 
     def _on_f5(self, _event=None):
-        self._clear_cycle()
+        self.close_popup(restore_focus=False)
         stamp = insert_current_datetime(
             self.ctk_textbox,
             on_change_callback=self.on_change_callback,
@@ -181,6 +207,10 @@ class EditorAssistController:
         self.trigger_smart_complete_or_correct()
         return "break"
 
+    # =========================================================================
+    # Substituição segura preservando formatação rica e histórico Undo/Redo
+    # =========================================================================
+
     def _replace_span_preserving_tags(
         self,
         start_offset: int,
@@ -192,10 +222,16 @@ class EditorAssistController:
         start_idx = self.tb.index(f"1.0 + {start_offset} chars")
         end_idx = self.tb.index(f"1.0 + {end_offset} chars")
 
-        # Captura tags de formatação rica da palavra substituída (ignora sel e spelling_error)
+        # Captura tags de formatação rica da palavra substituída (ignora tags transitórias)
         preserved_tags = [
             t for t in self.tb.tag_names(start_idx)
-            if t not in ("sel", "spelling_error", "search_highlight", "search_highlight_current")
+            if t not in (
+                "sel",
+                "spelling_error",
+                "search_highlight",
+                "search_highlight_current",
+                self.TARGET_HIGHLIGHT_TAG,
+            )
         ]
 
         orig_cursor_offset = len(self.tb.get("1.0", "insert"))
@@ -251,6 +287,10 @@ class EditorAssistController:
 
         return start_offset, new_end_offset
 
+    # =========================================================================
+    # Coleta de Sugestões (sem substituição automática)
+    # =========================================================================
+
     @staticmethod
     def _find_word_bounds_at(text: str, cursor_offset: int) -> Optional[Tuple[int, int]]:
         """Retorna (start, end) da palavra sob ou imediatamente à esquerda do cursor."""
@@ -259,7 +299,6 @@ class EditorAssistController:
             return None
 
         pos = min(max(0, cursor_offset), n)
-        # Verifica se há letra na posição do cursor ou imediatamente antes
         probe = None
         if pos > 0 and _RE_WORD_CHARS.match(text[pos - 1]):
             probe = pos - 1
@@ -270,30 +309,58 @@ class EditorAssistController:
             return None
 
         start = probe
-        while start > 0 and (_RE_WORD_CHARS.match(text[start - 1]) or (text[start - 1] == "-" and start > 1 and _RE_WORD_CHARS.match(text[start - 2]))):
+        while start > 0 and (
+            _RE_WORD_CHARS.match(text[start - 1])
+            or (text[start - 1] == "-" and start > 1 and _RE_WORD_CHARS.match(text[start - 2]))
+        ):
             start -= 1
 
         end = probe + 1
-        while end < n and (_RE_WORD_CHARS.match(text[end]) or (text[end] == "-" and end + 1 < n and _RE_WORD_CHARS.match(text[end + 1]))):
+        while end < n and (
+            _RE_WORD_CHARS.match(text[end])
+            or (text[end] == "-" and end + 1 < n and _RE_WORD_CHARS.match(text[end + 1]))
+        ):
             end += 1
 
         return (start, end)
 
     @staticmethod
+    def _find_adjacent_previous_word_on_line(
+        text: str, cursor_offset: int
+    ) -> Optional[Tuple[int, int]]:
+        """
+        Quando o cursor está imediatamente após espaço ou pontuação curta na mesma linha
+        (ex.: 'revisar relatorio. |'), retorna o span da última palavra logo antes desse gap.
+        Nunca salta para outras linhas ou palavras distantes.
+        """
+        line_start = text.rfind("\n", 0, cursor_offset) + 1
+        before = text[line_start:cursor_offset]
+        if not before:
+            return None
+
+        last_match = None
+        for m in _RE_ALL_WORDS.finditer(before):
+            last_match = m
+        if last_match is None:
+            return None
+
+        gap = before[last_match.end():]
+        if not gap or not _RE_TRAILING_GAP.match(gap):
+            return None
+
+        return (line_start + last_match.start(), line_start + last_match.end())
+
+    @staticmethod
     def _find_phrase_completion(full_text: str, cursor_offset: int) -> Optional[Tuple[int, int, List[str]]]:
         """
         Procura no texto anterior da própria nota uma frase que comece exatamente pelo
-        fragmento atual da linha antes do cursor (mínimo 2 palavras ou >= 4 chars),
+        fragmento atual da linha antes do cursor (mínimo 2 palavras e >= 4 chars),
         retornando (replace_start, replace_end, [frases_completas]).
         """
         line_start = full_text.rfind("\n", 0, cursor_offset) + 1
         fragment = full_text[line_start:cursor_offset]
         stripped_frag = fragment.lstrip()
-        if len(stripped_frag) < 4:
-            return None
-
-        # Só completa frase quando há pelo menos 2 palavras (ou espaço no meio) para evitar falsos positivos
-        if " " not in stripped_frag:
+        if len(stripped_frag) < 4 or " " not in stripped_frag:
             return None
 
         frag_start = cursor_offset - len(stripped_frag)
@@ -301,7 +368,6 @@ class EditorAssistController:
         if not norm_frag or len(norm_frag) < 4:
             return None
 
-        # Busca em linhas anteriores (ou antes do fragmento atual)
         search_area = full_text[:frag_start]
         if not search_area.strip():
             return None
@@ -315,15 +381,13 @@ class EditorAssistController:
             norm_line = normalize_text(clean_line)
             idx = norm_line.find(norm_frag)
             if idx != -1:
-                # Garante fronteira de palavra no início do match
                 if idx > 0 and _RE_WORD_CHARS.match(norm_line[idx - 1]):
                     continue
-                # Mapeia posição aproximada para o texto original da linha
                 completion = clean_line[idx:].strip()
                 if len(completion) > len(stripped_frag) and completion.lower() not in seen:
                     seen.add(completion.lower())
                     candidates.append(completion)
-                    if len(candidates) >= 5:
+                    if len(candidates) >= 4:
                         break
 
         if candidates:
@@ -362,7 +426,7 @@ class EditorAssistController:
             if len(nw) > len(norm_prefix) and nw.startswith(norm_prefix) and nw not in seen:
                 seen.add(nw)
                 results.append(w)
-                if len(results) >= 6:
+                if len(results) >= 8:
                     break
 
         return results
@@ -374,227 +438,518 @@ class EditorAssistController:
         except Exception:
             return False
 
-    def trigger_smart_complete_or_correct(self) -> Optional[Tuple[str, str]]:
+    def collect_suggestions(self) -> List[SuggestionItem]:
         """
-        Executa a ação inteligente de Ctrl+Space:
-        - Se pressionado em sequência no mesmo ponto, alterna entre as sugestões disponíveis.
-        - Se a palavra no cursor tiver erro ortográfico, corrige imediatamente com a melhor sugestão.
-        - Se houver completamento de frase/palavra (corretor, dicionário ou texto), completa o trecho.
-        - Se não houver palavra editável no cursor (ex.: após espaço/ponto/Enter no fim do texto)
-          ou se a palavra atual já estiver correta sem completamento, localiza e corrige o erro
-          ortográfico mais próximo antes do cursor (ou no fim do texto).
-        Retorna (texto_original, texto_aplicado) ou None se não houver sugestão aplicável.
+        Coleta a lista ordenada de possíveis substituições para a palavra/trecho no cursor
+        (ou erro ortográfico imediatamente adjacente na mesma linha), sem alterar o texto.
         """
         if not self._is_editable():
-            return None
+            return []
 
         full_text = self.tb.get("1.0", "end-1c")
         if not full_text.strip():
-            return None
+            return []
 
         cursor_offset = len(self.tb.get("1.0", "insert"))
-
-        # 1. Ciclo de sugestões em pressionamentos consecutivos de Ctrl+Space no mesmo ponto
-        if self._cycle_state is not None:
-            st = self._cycle_state
-            if (
-                cursor_offset == st["end_offset"]
-                and full_text[st["start_offset"] : st["end_offset"]] == st["current_text"]
-                and len(st["candidates"]) > 1
-            ):
-                next_idx = (st["index"] + 1) % len(st["candidates"])
-                prev_text = st["current_text"]
-                next_text = st["candidates"][next_idx]
-                s_off, new_e_off = self._replace_span_preserving_tags(
-                    st["start_offset"],
-                    st["end_offset"],
-                    next_text,
-                    move_cursor_to_end=True,
-                )
-                st["start_offset"] = s_off
-                st["end_offset"] = new_e_off
-                st["current_text"] = next_text
-                st["index"] = next_idx
-                if self.on_status_feedback:
-                    try:
-                        self.on_status_feedback(
-                            f"✨ Sugestão {next_idx + 1}/{len(st['candidates'])}: {next_text}"
-                        )
-                    except Exception:
-                        pass
-                return (prev_text, next_text)
-            self._cycle_state = None
-
         spell_service = self._get_spell_service() if self._get_spell_service else None
         spell_ok = bool(spell_service and getattr(spell_service, "is_available", False))
         custom_words = list(getattr(spell_service, "_custom_words", ())) if spell_service else []
 
-        # 2. Verifica completamento de frase no contexto da linha atual (ex.: "Relatório de em|" -> frase anterior)
-        phrase_match = self._find_phrase_completion(full_text, cursor_offset)
+        items: List[SuggestionItem] = []
+        seen_keys = set()
 
-        # 3. Analisa a palavra sob ou imediatamente antes do cursor
+        def _append_item(item: SuggestionItem):
+            if len(items) >= self.MAX_SUGGESTIONS:
+                return
+            if not item.replacement or item.replacement.lower() == item.original.lower():
+                return
+            key = (item.start_offset, item.end_offset, item.replacement.lower())
+            if key in seen_keys:
+                return
+            seen_keys.add(key)
+            items.append(item)
+
+        phrase_match = self._find_phrase_completion(full_text, cursor_offset)
         word_bounds = self._find_word_bounds_at(full_text, cursor_offset)
+
         if word_bounds is not None:
             w_start, w_end = word_bounds
             word = full_text[w_start:w_end]
             norm_word = normalize_text(word)
 
             is_word_error = False
-            if spell_ok:
-                word_errs = spell_service.check_text(word)
-                is_word_error = bool(word_errs)
-
-            candidates: List[str] = []
-            seen_lower = {word.lower()}
-
-            def _add_candidate(cand: str):
-                if not cand or cand.lower() in seen_lower:
-                    return
-                seen_lower.add(cand.lower())
-                candidates.append(_preserve_case(word, cand))
+            if spell_ok and not self._is_in_syntax_block(w_start):
+                is_word_error = bool(spell_service.check_text(word))
 
             if is_word_error:
-                # Se a frase anterior da nota completa exatamente o prefixo de 2+ palavras, prioriza a frase
-                if phrase_match is not None:
-                    p_start, p_end, p_cands = phrase_match
-                    applied = p_cands[0]
-                    orig = full_text[p_start:p_end]
-                    s_off, e_off = self._replace_span_preserving_tags(
-                        p_start, p_end, applied, move_cursor_to_end=True
+                # 1. Sugestões do corretor ortográfico do Windows
+                win_sugs = spell_service.get_suggestions(word, limit=self.MAX_SUGGESTIONS) if spell_ok else []
+                for sug in win_sugs:
+                    _append_item(
+                        SuggestionItem(
+                            replacement=_preserve_case(word, sug),
+                            start_offset=w_start,
+                            end_offset=w_end,
+                            original=word,
+                            kind="spelling",
+                            move_cursor_to_end=True,
+                        )
                     )
-                    if len(p_cands) > 1:
-                        self._cycle_state = {
-                            "start_offset": s_off,
-                            "end_offset": e_off,
-                            "current_text": applied,
-                            "candidates": p_cands,
-                            "index": 0,
-                        }
-                    if self.on_status_feedback:
-                        try:
-                            self.on_status_feedback(f"✨ Frase completada: {applied}")
-                        except Exception:
-                            pass
-                    return (orig, applied)
 
-                # Sugestões do corretor nativo do Windows para a palavra com erro/incompleta
-                win_sugs = spell_service.get_suggestions(word, limit=8) if spell_ok else []
+                # 2. Palavras do dicionário personalizado / nota que completam o prefixo
                 vocab_sugs = self._collect_prefix_matches_from_vocab(
                     word, full_text, (w_start, w_end), custom_words
                 )
-                for s in win_sugs:
-                    _add_candidate(s)
-                for s in vocab_sugs:
-                    _add_candidate(s)
+                for sug in vocab_sugs:
+                    _append_item(
+                        SuggestionItem(
+                            replacement=_preserve_case(word, sug),
+                            start_offset=w_start,
+                            end_offset=w_end,
+                            original=word,
+                            kind="word",
+                            move_cursor_to_end=True,
+                        )
+                    )
             else:
-                # Palavra válida no cursor: primeiro tenta completar frase anterior
-                if phrase_match is not None:
-                    p_start, p_end, p_cands = phrase_match
-                    applied = p_cands[0]
-                    orig = full_text[p_start:p_end]
-                    s_off, e_off = self._replace_span_preserving_tags(
-                        p_start, p_end, applied, move_cursor_to_end=True
-                    )
-                    if len(p_cands) > 1:
-                        self._cycle_state = {
-                            "start_offset": s_off,
-                            "end_offset": e_off,
-                            "current_text": applied,
-                            "candidates": p_cands,
-                            "index": 0,
-                        }
-                    if self.on_status_feedback:
-                        try:
-                            self.on_status_feedback(f"✨ Frase completada: {applied}")
-                        except Exception:
-                            pass
-                    return (orig, applied)
-
-                # Tenta completar palavra maior a partir do dicionário personalizado / documento
+                # Palavra ortograficamente válida: oferece apenas extensões/completamentos reais
                 vocab_sugs = self._collect_prefix_matches_from_vocab(
                     word, full_text, (w_start, w_end), custom_words
                 )
-                for s in vocab_sugs:
-                    _add_candidate(s)
-
-                # Tenta sugestões do corretor que realmente estendem a palavra como prefixo (ex: "configura" -> "configurar")
-                if spell_ok and len(norm_word) >= 3:
-                    win_sugs = spell_service.get_suggestions(word, limit=8)
-                    for s in win_sugs:
-                        ns = normalize_text(s)
-                        if len(ns) > len(norm_word) and ns.startswith(norm_word):
-                            _add_candidate(s)
-
-            if candidates:
-                best = candidates[0]
-                s_off, e_off = self._replace_span_preserving_tags(
-                    w_start, w_end, best, move_cursor_to_end=True
-                )
-                if len(candidates) > 1:
-                    self._cycle_state = {
-                        "start_offset": s_off,
-                        "end_offset": e_off,
-                        "current_text": best,
-                        "candidates": candidates,
-                        "index": 0,
-                    }
-                if self.on_status_feedback:
-                    try:
-                        hint = f" (Ctrl+Espaço para mais {len(candidates) - 1})" if len(candidates) > 1 else ""
-                        action_lbl = "Corrigido" if is_word_error else "Completado"
-                        self.on_status_feedback(f"✨ {action_lbl}: {word} → {best}{hint}")
-                    except Exception:
-                        pass
-                return (word, best)
-
-        # 4. Fallback inteligente (fim do texto após ponto/espaço/Enter ou erro ortográfico pendente):
-        #    Localiza e corrige o erro ortográfico mais próximo antes do cursor (ou no fim do texto).
-        if spell_ok:
-            all_errors = [
-                err for err in spell_service.check_text(full_text)
-                if not self._is_in_syntax_block(err.start)
-            ]
-            if all_errors:
-                # Prioriza o último erro cujo final está antes ou igual ao cursor (fim do texto / frase)
-                before_cursor = [e for e in all_errors if (e.start + e.length) <= cursor_offset]
-                target_err = before_cursor[-1] if before_cursor else all_errors[-1]
-                sugs = spell_service.get_suggestions(target_err.word, limit=6)
-                if sugs:
-                    best = _preserve_case(target_err.word, sugs[0])
-                    is_touching = (target_err.start + target_err.length == cursor_offset)
-                    s_off, e_off = self._replace_span_preserving_tags(
-                        target_err.start,
-                        target_err.start + target_err.length,
-                        best,
-                        move_cursor_to_end=is_touching,
+                for sug in vocab_sugs:
+                    _append_item(
+                        SuggestionItem(
+                            replacement=_preserve_case(word, sug),
+                            start_offset=w_start,
+                            end_offset=w_end,
+                            original=word,
+                            kind="word",
+                            move_cursor_to_end=True,
+                        )
                     )
-                    if is_touching and len(sugs) > 1:
-                        all_cands = [_preserve_case(target_err.word, s) for s in sugs]
-                        self._cycle_state = {
-                            "start_offset": s_off,
-                            "end_offset": e_off,
-                            "current_text": best,
-                            "candidates": all_cands,
-                            "index": 0,
-                        }
-                    if self.on_status_feedback:
-                        try:
-                            self.on_status_feedback(f"✨ Corrigido: {target_err.word} → {best}")
-                        except Exception:
-                            pass
-                    return (target_err.word, best)
 
-        # 5. Caso o cursor esteja após espaço e haja frase anterior completável (sem erros pendentes)
+                if spell_ok and len(norm_word) >= 3 and not self._is_in_syntax_block(w_start):
+                    win_sugs = spell_service.get_suggestions(word, limit=self.MAX_SUGGESTIONS)
+                    for sug in win_sugs:
+                        ns = normalize_text(sug)
+                        if len(ns) > len(norm_word) and ns.startswith(norm_word):
+                            _append_item(
+                                SuggestionItem(
+                                    replacement=_preserve_case(word, sug),
+                                    start_offset=w_start,
+                                    end_offset=w_end,
+                                    original=word,
+                                    kind="word",
+                                    move_cursor_to_end=True,
+                                )
+                            )
+
+            # Completamentos de frase anteriores na nota (se houver)
+            if phrase_match is not None:
+                p_start, p_end, p_cands = phrase_match
+                p_orig = full_text[p_start:p_end]
+                for cand in p_cands:
+                    _append_item(
+                        SuggestionItem(
+                            replacement=cand,
+                            start_offset=p_start,
+                            end_offset=p_end,
+                            original=p_orig,
+                            kind="phrase",
+                            move_cursor_to_end=True,
+                        )
+                    )
+            return items
+
+        # Cursor após espaço/pontuação curta na mesma linha: verifica erro imediatamente anterior
+        if spell_ok:
+            adj_bounds = self._find_adjacent_previous_word_on_line(full_text, cursor_offset)
+            if adj_bounds is not None:
+                a_start, a_end = adj_bounds
+                if not self._is_in_syntax_block(a_start):
+                    adj_word = full_text[a_start:a_end]
+                    if spell_service.check_text(adj_word):
+                        win_sugs = spell_service.get_suggestions(adj_word, limit=self.MAX_SUGGESTIONS)
+                        for sug in win_sugs:
+                            _append_item(
+                                SuggestionItem(
+                                    replacement=_preserve_case(adj_word, sug),
+                                    start_offset=a_start,
+                                    end_offset=a_end,
+                                    original=adj_word,
+                                    kind="spelling",
+                                    move_cursor_to_end=False,
+                                )
+                            )
+
+        # Frase anterior completável mesmo após espaço
         if phrase_match is not None:
             p_start, p_end, p_cands = phrase_match
-            applied = p_cands[0]
-            orig = full_text[p_start:p_end]
-            self._replace_span_preserving_tags(p_start, p_end, applied, move_cursor_to_end=True)
+            p_orig = full_text[p_start:p_end]
+            for cand in p_cands:
+                _append_item(
+                    SuggestionItem(
+                        replacement=cand,
+                        start_offset=p_start,
+                        end_offset=p_end,
+                        original=p_orig,
+                        kind="phrase",
+                        move_cursor_to_end=True,
+                    )
+                )
+
+        return items
+
+    # =========================================================================
+    # Popup Interativo de Sugestões (Ctrl + Space)
+    # =========================================================================
+
+    def trigger_smart_complete_or_correct(self) -> Optional[List[str]]:
+        """
+        Acionado por Ctrl+Space:
+        - Coleta as possíveis palavras/trechos de substituição sem alterar o texto.
+        - Apresenta a lista interativa junto ao cursor para o usuário selecionar ou
+          pressionar Enter para confirmar.
+        Retorna a lista de sugestões apresentadas, ou None se não houver sugestões.
+        """
+        if not self._is_editable():
+            return None
+
+        # Se o popup já está aberto, Ctrl+Space novamente avança para a próxima opção
+        if self.is_popup_open and self._popup_items:
+            self.select_next_option()
+            return self.get_popup_options()
+
+        items = self.collect_suggestions()
+        if not items:
+            self.close_popup(restore_focus=True)
             if self.on_status_feedback:
                 try:
-                    self.on_status_feedback(f"✨ Frase completada: {applied}")
+                    self.on_status_feedback("ℹ️ Nenhuma sugestão disponível para esta palavra.")
                 except Exception:
                     pass
-            return (orig, applied)
+            return None
 
-        return None
+        self._open_suggestion_popup(items)
+        return self.get_popup_options()
+
+    def get_popup_options(self) -> List[str]:
+        """Retorna os textos das sugestões atualmente exibidas no popup."""
+        return [item.replacement for item in self._popup_items]
+
+    def get_selected_index(self) -> int:
+        """Retorna o índice da sugestão atualmente selecionada no popup."""
+        if not self._popup_items:
+            return -1
+        return self._popup_selected_index
+
+    def select_option(self, index: int) -> int:
+        """Seleciona uma opção específica na lista de sugestões (sem aplicar ainda)."""
+        if not self._popup_items:
+            return -1
+        idx = index % len(self._popup_items)
+        self._popup_selected_index = idx
+        if self._popup_listbox is not None:
+            try:
+                if self._popup_listbox.winfo_exists():
+                    self._popup_listbox.selection_clear(0, "end")
+                    self._popup_listbox.selection_set(idx)
+                    self._popup_listbox.activate(idx)
+                    self._popup_listbox.see(idx)
+            except Exception:
+                pass
+        self._highlight_target_item(self._popup_items[idx])
+        return idx
+
+    def select_next_option(self) -> int:
+        """Move a seleção do popup para a próxima sugestão (com retorno cíclico)."""
+        if not self._popup_items:
+            return -1
+        return self.select_option(self._popup_selected_index + 1)
+
+    def select_prev_option(self) -> int:
+        """Move a seleção do popup para a sugestão anterior (com retorno cíclico)."""
+        if not self._popup_items:
+            return -1
+        return self.select_option(self._popup_selected_index - 1)
+
+    def confirm_selection(self, index: Optional[int] = None) -> Optional[Tuple[str, str]]:
+        """
+        Confirma a substituição da opção selecionada (Enter, Tab ou clique),
+        fecha o popup e aplica o texto preservando formatação e Undo/Redo.
+        """
+        if not self._popup_items:
+            self.close_popup(restore_focus=True)
+            return None
+
+        if index is None:
+            idx = self._popup_selected_index
+            if self._popup_listbox is not None:
+                try:
+                    sel = self._popup_listbox.curselection()
+                    if sel:
+                        idx = int(sel[0])
+                except Exception:
+                    pass
+        else:
+            idx = index
+
+        if idx < 0 or idx >= len(self._popup_items):
+            self.close_popup(restore_focus=True)
+            return None
+
+        chosen = self._popup_items[idx]
+        self.close_popup(restore_focus=False)
+
+        self._replace_span_preserving_tags(
+            chosen.start_offset,
+            chosen.end_offset,
+            chosen.replacement,
+            move_cursor_to_end=chosen.move_cursor_to_end,
+        )
+
+        if self.on_status_feedback:
+            try:
+                action_lbl = "Corrigido" if chosen.kind == "spelling" else "Substituído"
+                self.on_status_feedback(f"✨ {action_lbl}: {chosen.original} → {chosen.replacement}")
+            except Exception:
+                pass
+
+        return (chosen.original, chosen.replacement)
+
+    def close_popup(self, restore_focus: bool = True):
+        """Fecha a lista de sugestões sem alterar a nota e remove destaque temporário."""
+        self._cancel_focus_close_timer()
+        self._clear_target_highlight()
+        self._popup_items = []
+        self._popup_selected_index = 0
+        self._popup_listbox = None
+
+        if self._popup is not None:
+            try:
+                if self._popup.winfo_exists():
+                    self._popup.destroy()
+            except Exception:
+                pass
+            self._popup = None
+
+        if restore_focus:
+            try:
+                if self.tb.winfo_exists():
+                    self.tb.focus_set()
+            except Exception:
+                pass
+
+    def _cancel_focus_close_timer(self):
+        if self._focus_close_timer_id is not None:
+            try:
+                self.tb.after_cancel(self._focus_close_timer_id)
+            except Exception:
+                pass
+            self._focus_close_timer_id = None
+
+    def _clear_target_highlight(self):
+        try:
+            if self.tb.winfo_exists():
+                self.tb.tag_remove(self.TARGET_HIGHLIGHT_TAG, "1.0", "end")
+        except Exception:
+            pass
+
+    def _highlight_target_item(self, item: SuggestionItem):
+        """Destaca discretamente no editor o trecho exato que será substituído."""
+        try:
+            if not self.tb.winfo_exists():
+                return
+            is_dark = (ctk.get_appearance_mode() == "Dark")
+            bg_col = "#1E3A5F" if is_dark else "#DBEAFE"
+            self.tb.tag_configure(self.TARGET_HIGHLIGHT_TAG, background=bg_col, underline=True)
+            self.tb.tag_remove(self.TARGET_HIGHLIGHT_TAG, "1.0", "end")
+            s_idx = self.tb.index(f"1.0 + {item.start_offset} chars")
+            e_idx = self.tb.index(f"1.0 + {item.end_offset} chars")
+            self.tb.tag_add(self.TARGET_HIGHLIGHT_TAG, s_idx, e_idx)
+            self.tb.see(s_idx)
+        except Exception:
+            pass
+
+    def _compute_popup_position(self, anchor_offset: int, popup_w: int, popup_h: int) -> Tuple[int, int]:
+        """Calcula coordenadas (x, y) de tela para exibir o popup próximo ao cursor/alvo."""
+        try:
+            anchor_idx = self.tb.index(f"1.0 + {anchor_offset} chars")
+            self.tb.see(anchor_idx)
+            bbox = self.tb.bbox(anchor_idx)
+            if not bbox:
+                bbox = self.tb.bbox("insert")
+            if bbox:
+                bx, by, _bw, bh = bbox
+                x = self.tb.winfo_rootx() + bx
+                y = self.tb.winfo_rooty() + by + bh + 4
+                above_y = self.tb.winfo_rooty() + by - popup_h - 4
+            else:
+                x = self.tb.winfo_rootx() + 24
+                y = self.tb.winfo_rooty() + 28
+                above_y = y
+
+            screen_w = self.tb.winfo_screenwidth()
+            screen_h = self.tb.winfo_screenheight()
+
+            if x + popup_w > screen_w - 16:
+                x = max(16, screen_w - popup_w - 16)
+            if y + popup_h > screen_h - 40 and above_y >= 16:
+                y = above_y
+            return max(8, x), max(8, y)
+        except Exception:
+            return 100, 100
+
+    def _open_suggestion_popup(self, items: List[SuggestionItem]):
+        """Cria e exibe a janela flutuante com a lista de sugestões do Ctrl+Space."""
+        self.close_popup(restore_focus=False)
+        self._popup_items = list(items)
+        self._popup_selected_index = 0
+
+        is_dark = (ctk.get_appearance_mode() == "Dark")
+        bg_card = _resolve_theme_color(config.COLORS["card_dark"], is_dark)
+        bg_header = _resolve_theme_color(config.COLORS["card_dark_alt"], is_dark)
+        fg_text = _resolve_theme_color(config.COLORS["text_dark"], is_dark)
+        fg_muted = _resolve_theme_color(config.COLORS["text_muted"], is_dark)
+        border_col = _resolve_theme_color(config.COLORS["primary"], is_dark)
+        sel_bg = _resolve_theme_color(config.COLORS["primary"], is_dark)
+
+        top_parent = self.tb.winfo_toplevel()
+        popup = tk.Toplevel(top_parent)
+        popup.wm_overrideredirect(True)
+        try:
+            popup.wm_attributes("-topmost", True)
+        except Exception:
+            pass
+        popup.configure(bg=border_col)
+
+        container = tk.Frame(popup, bg=bg_card, bd=0)
+        container.pack(fill="both", expand=True, padx=1, pady=1)
+
+        # Cabeçalho discreto mostrando a palavra-alvo e atalhos
+        first_orig = items[0].original
+        short_orig = first_orig if len(first_orig) <= 22 else first_orig[:19] + "..."
+        header = tk.Frame(container, bg=bg_header)
+        header.pack(fill="x")
+        lbl_hdr = tk.Label(
+            header,
+            text=f"✨ Sugestões para '{short_orig}'  •  ↑↓  Enter  Esc",
+            bg=bg_header,
+            fg=fg_muted,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            padx=8,
+            pady=4,
+        )
+        lbl_hdr.pack(fill="x")
+
+        # Lista de opções
+        list_frame = tk.Frame(container, bg=bg_card)
+        list_frame.pack(fill="both", expand=True, padx=2, pady=2)
+
+        visible_rows = min(len(items), 8)
+        max_text_len = max(len(it.replacement) for it in items)
+        est_width = max(240, min(460, max_text_len * 9 + 46))
+        est_height = 26 + visible_rows * 26 + 10
+
+        listbox = tk.Listbox(
+            list_frame,
+            height=visible_rows,
+            activestyle="none",
+            exportselection=False,
+            bg=bg_card,
+            fg=fg_text,
+            selectbackground=sel_bg,
+            selectforeground="#FFFFFF",
+            highlightthickness=0,
+            bd=0,
+            relief="flat",
+            font=("Segoe UI", 11),
+            cursor="hand2",
+        )
+        listbox.pack(side="left", fill="both", expand=True)
+
+        if len(items) > visible_rows:
+            scrollbar = tk.Scrollbar(list_frame, orient="vertical", command=listbox.yview)
+            scrollbar.pack(side="right", fill="y")
+            listbox.configure(yscrollcommand=scrollbar.set)
+
+        for item in items:
+            prefix = "  " if item.kind != "phrase" else "  ↳ "
+            listbox.insert("end", f"{prefix}{item.replacement}")
+
+        self._popup = popup
+        self._popup_listbox = listbox
+
+        # Posiciona próximo ao início da palavra/trecho alvo
+        px, py = self._compute_popup_position(items[0].start_offset, est_width, est_height)
+        popup.geometry(f"{est_width}x{est_height}+{px}+{py}")
+
+        # Seleciona a primeira sugestão e destaca o alvo no texto
+        self.select_option(0)
+
+        # Bindings de teclado e mouse no popup
+        listbox.bind("<Down>", lambda _e: (self.select_next_option(), "break")[1])
+        listbox.bind("<Up>", lambda _e: (self.select_prev_option(), "break")[1])
+        listbox.bind("<Home>", lambda _e: (self.select_option(0), "break")[1])
+        listbox.bind("<End>", lambda _e: (self.select_option(len(self._popup_items) - 1), "break")[1])
+        listbox.bind("<Return>", lambda _e: (self.confirm_selection(), "break")[1])
+        listbox.bind("<KP_Enter>", lambda _e: (self.confirm_selection(), "break")[1])
+        listbox.bind("<Tab>", lambda _e: (self.confirm_selection(), "break")[1])
+        listbox.bind("<Escape>", lambda _e: (self.close_popup(restore_focus=True), "break")[1])
+        listbox.bind("<Control-space>", lambda _e: (self.select_next_option(), "break")[1])
+        listbox.bind("<Control-Shift-space>", lambda _e: (self.select_prev_option(), "break")[1])
+
+        def _on_mouse_motion(event):
+            try:
+                idx = listbox.nearest(event.y)
+                if 0 <= idx < len(self._popup_items) and idx != self._popup_selected_index:
+                    self.select_option(idx)
+            except Exception:
+                pass
+
+        def _on_mouse_click(event):
+            try:
+                idx = listbox.nearest(event.y)
+                if 0 <= idx < len(self._popup_items):
+                    self.confirm_selection(index=idx)
+            except Exception:
+                pass
+            return "break"
+
+        listbox.bind("<Motion>", _on_mouse_motion)
+        listbox.bind("<ButtonRelease-1>", _on_mouse_click)
+        popup.bind("<Escape>", lambda _e: (self.close_popup(restore_focus=True), "break")[1])
+        popup.bind("<FocusOut>", self._on_popup_focus_out)
+        listbox.bind("<FocusOut>", self._on_popup_focus_out)
+
+        try:
+            popup.lift()
+            listbox.focus_set()
+        except Exception:
+            pass
+
+    def _on_popup_focus_out(self, _event=None):
+        """Fecha o popup se o foco sair completamente dele (ex.: clique fora)."""
+        self._cancel_focus_close_timer()
+        try:
+            if self.tb.winfo_exists():
+                self._focus_close_timer_id = self.tb.after(60, self._check_focus_and_close)
+        except Exception:
+            pass
+
+    def _check_focus_and_close(self):
+        self._focus_close_timer_id = None
+        if not self.is_popup_open:
+            return
+        try:
+            focused = self._popup.focus_get()
+            if focused is not None and (
+                focused is self._popup
+                or focused is self._popup_listbox
+                or str(focused).startswith(str(self._popup))
+            ):
+                return
+        except Exception:
+            pass
+        self.close_popup(restore_focus=False)

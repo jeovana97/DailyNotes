@@ -1,14 +1,164 @@
 import os
+import base64
+import ctypes
 import hashlib
 import binascii
 import logging
 from typing import Optional, List, Tuple
 from database.connection import get_db, get_connection
+from database.schema import CREATE_LOGIN_CREDENTIALS_TABLE
 from models.user import User
 from utils.date_utils import get_current_timestamp
 from utils.validators import validate_username, validate_password
 
 logger = logging.getLogger(__name__)
+
+_DPAPI_ENTROPY = b"DailyNotes::LoginCredentials::v1"
+_CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+
+def _dpapi_protect(raw_bytes: bytes) -> Optional[bytes]:
+    """Protege bytes usando Windows DPAPI (vinculado ao usuário atual do Windows)."""
+    if os.name != "nt":
+        return None
+    try:
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [
+                ("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_char)),
+            ]
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB),
+            wintypes.LPCWSTR,
+            ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(DATA_BLOB),
+        ]
+        crypt32.CryptProtectData.restype = wintypes.BOOL
+
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+
+        in_buf = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
+        blob_in = DATA_BLOB(len(raw_bytes), in_buf)
+
+        ent_buf = ctypes.create_string_buffer(_DPAPI_ENTROPY, len(_DPAPI_ENTROPY))
+        blob_entropy = DATA_BLOB(len(_DPAPI_ENTROPY), ent_buf)
+
+        blob_out = DATA_BLOB()
+        ok = crypt32.CryptProtectData(
+            ctypes.byref(blob_in),
+            "DailyNotesLogin",
+            ctypes.byref(blob_entropy),
+            None,
+            None,
+            _CRYPTPROTECT_UI_FORBIDDEN,
+            ctypes.byref(blob_out),
+        )
+        if not ok:
+            return None
+        try:
+            return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+        finally:
+            if blob_out.pbData:
+                kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
+    except Exception as e:
+        logger.debug("DPAPI CryptProtectData indisponível: %s", e)
+        return None
+
+
+def _dpapi_unprotect(enc_bytes: bytes) -> Optional[bytes]:
+    """Descriptografa bytes protegidos via Windows DPAPI."""
+    if os.name != "nt":
+        return None
+    try:
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [
+                ("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_char)),
+            ]
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB),
+            ctypes.POINTER(wintypes.LPWSTR),
+            ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(DATA_BLOB),
+        ]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+
+        in_buf = ctypes.create_string_buffer(enc_bytes, len(enc_bytes))
+        blob_in = DATA_BLOB(len(enc_bytes), in_buf)
+
+        ent_buf = ctypes.create_string_buffer(_DPAPI_ENTROPY, len(_DPAPI_ENTROPY))
+        blob_entropy = DATA_BLOB(len(_DPAPI_ENTROPY), ent_buf)
+
+        blob_out = DATA_BLOB()
+        ok = crypt32.CryptUnprotectData(
+            ctypes.byref(blob_in),
+            None,
+            ctypes.byref(blob_entropy),
+            None,
+            None,
+            _CRYPTPROTECT_UI_FORBIDDEN,
+            ctypes.byref(blob_out),
+        )
+        if not ok:
+            return None
+        try:
+            return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+        finally:
+            if blob_out.pbData:
+                kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
+    except Exception as e:
+        logger.debug("DPAPI CryptUnprotectData falhou: %s", e)
+        return None
+
+
+def protect_saved_password(password: str) -> str:
+    """Protege a senha para armazenamento local opcional (DPAPI no Windows)."""
+    if not password:
+        return ""
+    raw = password.encode("utf-8")
+    protected = _dpapi_protect(raw)
+    if protected is not None:
+        return "dpapi:" + base64.b64encode(protected).decode("ascii")
+    return "b64:" + base64.b64encode(raw).decode("ascii")
+
+
+def unprotect_saved_password(protected_value: str) -> Optional[str]:
+    """Recupera a senha localmente protegida ou retorna None em caso de erro."""
+    if not protected_value:
+        return None
+    try:
+        if protected_value.startswith("dpapi:"):
+            enc_bytes = base64.b64decode(protected_value[6:].encode("ascii"))
+            raw = _dpapi_unprotect(enc_bytes)
+            return raw.decode("utf-8") if raw is not None else None
+        if protected_value.startswith("b64:"):
+            raw = base64.b64decode(protected_value[4:].encode("ascii"))
+            return raw.decode("utf-8")
+    except Exception:
+        return None
+    return None
 
 # Tenta carregar Argon2id; caso não esteja disponível, usa PBKDF2 com salt aleatório
 try:
@@ -265,7 +415,7 @@ class AuthenticationService:
         conn = get_connection(self.db_path)
         try:
             cursor = conn.cursor()
-            cursor.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,))
+            cursor.execute("SELECT username, password_hash FROM users WHERE id = ?", (user_id,))
             row = cursor.fetchone()
             if not row:
                 return False, "Usuário não encontrado."
@@ -279,6 +429,25 @@ class AuthenticationService:
                 "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
                 (new_hash, now, user_id),
             )
+            # Se as credenciais salvas pertencerem a este usuário, atualiza a senha salva
+            self._ensure_login_credentials_table(conn)
+            cursor.execute(
+                "SELECT remember_enabled, username FROM login_credentials WHERE id = 1"
+            )
+            saved_row = cursor.fetchone()
+            if (
+                saved_row
+                and saved_row["remember_enabled"]
+                and saved_row["username"].strip().lower() == row["username"].strip().lower()
+            ):
+                cursor.execute(
+                    """
+                    UPDATE login_credentials
+                    SET password_protected = ?, updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (protect_saved_password(new_password), now),
+                )
             conn.commit()
             return True, "Senha alterada com sucesso!"
         finally:
@@ -296,12 +465,16 @@ class AuthenticationService:
         conn = get_connection(self.db_path)
         try:
             cursor = conn.cursor()
+            cursor.execute("SELECT username FROM users WHERE id = ?", (target_user_id,))
+            target_row = cursor.fetchone()
             now = get_current_timestamp()
             new_hash = hash_password(new_password)
             cursor.execute(
                 "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
                 (new_hash, now, target_user_id),
             )
+            if target_row:
+                self._clear_saved_credentials_if_matches(conn, target_row["username"], now)
             conn.commit()
             return True, "Senha redefinida com sucesso pelo administrador."
         finally:
@@ -382,7 +555,7 @@ class AuthenticationService:
             cursor.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?", (target_user_id,))
             remaining_admins = cursor.fetchone()[0]
 
-            cursor.execute("SELECT role FROM users WHERE id = ?", (target_user_id,))
+            cursor.execute("SELECT username, role FROM users WHERE id = ?", (target_user_id,))
             user_to_delete = cursor.fetchone()
             if not user_to_delete:
                 return False, "Usuário não encontrado."
@@ -390,6 +563,9 @@ class AuthenticationService:
             if user_to_delete["role"] == "admin" and remaining_admins == 0:
                 return False, "Não é possível excluir o único administrador ativo do sistema."
 
+            self._clear_saved_credentials_if_matches(
+                conn, user_to_delete["username"], get_current_timestamp()
+            )
             cursor.execute("DELETE FROM users WHERE id = ?", (target_user_id,))
             conn.commit()
             return True, "Usuário excluído com sucesso."
@@ -444,5 +620,135 @@ class AuthenticationService:
             return "dark"
         except Exception:
             return "dark"
+        finally:
+            conn.close()
+
+    # =========================================================================
+    # Credenciais Salvas na Tela de Login (Flag 'Salvar usuário e senha')
+    # =========================================================================
+
+    def _ensure_login_credentials_table(self, conn) -> None:
+        """Garante que a tabela login_credentials exista mesmo em bancos legados."""
+        try:
+            conn.execute(CREATE_LOGIN_CREDENTIALS_TABLE)
+        except Exception as e:
+            logger.debug("Aviso ao verificar tabela login_credentials: %s", e)
+
+    def _clear_saved_credentials_if_matches(self, conn, username: str, now: str) -> None:
+        """Limpa as credenciais salvas se pertencerem ao usuário informado."""
+        try:
+            self._ensure_login_credentials_table(conn)
+            cursor = conn.cursor()
+            cursor.execute("SELECT username FROM login_credentials WHERE id = 1")
+            row = cursor.fetchone()
+            if row and row["username"].strip().lower() == (username or "").strip().lower():
+                cursor.execute(
+                    """
+                    UPDATE login_credentials
+                    SET remember_enabled = 0, username = '', password_protected = '', updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (now,),
+                )
+        except Exception as e:
+            logger.debug("Aviso ao limpar credenciais salvas: %s", e)
+
+    def save_login_credentials(self, username: str, password: str) -> bool:
+        """
+        Salva usuário e senha protegida localmente quando a flag 'Salvar usuário e senha'
+        estiver marcada no login.
+        """
+        clean_user = (username or "").strip()
+        if not clean_user or not password:
+            return self.clear_saved_login_credentials()
+
+        protected = protect_saved_password(password)
+        now = get_current_timestamp()
+        try:
+            with get_db(self.db_path) as conn:
+                self._ensure_login_credentials_table(conn)
+                conn.execute(
+                    """
+                    INSERT INTO login_credentials (id, remember_enabled, username, password_protected, updated_at)
+                    VALUES (1, 1, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        remember_enabled = 1,
+                        username = excluded.username,
+                        password_protected = excluded.password_protected,
+                        updated_at = excluded.updated_at
+                    """,
+                    (clean_user, protected, now),
+                )
+            return True
+        except Exception as e:
+            logger.warning("Erro ao salvar credenciais de login: %s", e)
+            return False
+
+    def clear_saved_login_credentials(self) -> bool:
+        """Remove os dados de login salvos e desmarca a preferência."""
+        now = get_current_timestamp()
+        try:
+            with get_db(self.db_path) as conn:
+                self._ensure_login_credentials_table(conn)
+                conn.execute(
+                    """
+                    INSERT INTO login_credentials (id, remember_enabled, username, password_protected, updated_at)
+                    VALUES (1, 0, '', '', ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        remember_enabled = 0,
+                        username = '',
+                        password_protected = '',
+                        updated_at = excluded.updated_at
+                    """,
+                    (now,),
+                )
+            return True
+        except Exception as e:
+            logger.warning("Erro ao limpar credenciais de login salvas: %s", e)
+            return False
+
+    def get_saved_login_credentials(self) -> Tuple[bool, str, str]:
+        """
+        Retorna (remember_enabled, username, password).
+        Somente retorna dados preenchidos quando a flag estiver marcada, o usuário existir
+        e estiver ativo, e a senha protegida puder ser recuperada com sucesso.
+        """
+        conn = get_connection(self.db_path)
+        try:
+            self._ensure_login_credentials_table(conn)
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT remember_enabled, username, password_protected
+                FROM login_credentials
+                WHERE id = 1
+                """
+            )
+            row = cursor.fetchone()
+            if not row or not row["remember_enabled"]:
+                return False, "", ""
+
+            username = (row["username"] or "").strip()
+            protected = row["password_protected"] or ""
+            if not username or not protected:
+                return False, "", ""
+
+            # Verifica se o usuário salvo ainda existe e está ativo
+            cursor.execute(
+                "SELECT is_active FROM users WHERE username = ? COLLATE NOCASE",
+                (username,),
+            )
+            user_row = cursor.fetchone()
+            if not user_row or not user_row["is_active"]:
+                return False, "", ""
+
+            password = unprotect_saved_password(protected)
+            if not password:
+                return False, "", ""
+
+            return True, username, password
+        except Exception as e:
+            logger.debug("Erro ao recuperar credenciais salvas: %s", e)
+            return False, "", ""
         finally:
             conn.close()

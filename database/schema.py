@@ -207,6 +207,17 @@ CREATE TABLE IF NOT EXISTS backup_settings (
 );
 """
 
+# Tabela para credenciais salvas opcionalmente na tela de login (flag 'Salvar usuário e senha')
+CREATE_LOGIN_CREDENTIALS_TABLE = """
+CREATE TABLE IF NOT EXISTS login_credentials (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    remember_enabled INTEGER NOT NULL DEFAULT 0,
+    username TEXT NOT NULL DEFAULT '',
+    password_protected TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+"""
+
 # Tabela para Agendamentos e Lembretes com Notificação do Windows
 CREATE_SCHEDULES_TABLE = """
 CREATE TABLE IF NOT EXISTS schedules (

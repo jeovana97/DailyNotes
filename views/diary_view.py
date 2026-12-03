@@ -18,6 +18,7 @@ from utils.date_utils import (
     parse_date_input,
 )
 from views.components.dialogs import UnsavedChangesDialog, show_message
+from views.components.in_note_find_bar import InNoteFindBar
 from views.components.responsive_toolbar import ResponsiveToolbar
 from utils.rich_text import (
     RichTextController,
@@ -103,13 +104,26 @@ class DiaryView(ctk.CTkFrame):
         self._build_ui()
         self._load_entry_for_current_date()
 
-        # Vincula atalho Ctrl+S na caixa de texto e na janela (somente quando a tela está visível)
+        # Vincula atalhos Ctrl+S, Ctrl+F, F3/Shift+F3 e Esc (somente quando a tela está visível)
         self.txt_content.bind("<Control-s>", lambda e: (self.save_current_entry(), "break")[1])
         self.txt_content.bind("<Control-S>", lambda e: (self.save_current_entry(), "break")[1])
+        self.txt_content.bind("<Control-f>", self._on_ctrl_f)
+        self.txt_content.bind("<Control-F>", self._on_ctrl_f)
+        self.txt_content._textbox.bind("<Control-f>", self._on_ctrl_f)
+        self.txt_content._textbox.bind("<Control-F>", self._on_ctrl_f)
+        self.txt_content._textbox.bind("<F3>", self._on_f3_next)
+        self.txt_content._textbox.bind("<Shift-F3>", self._on_f3_prev)
+        self.txt_content._textbox.bind("<Escape>", self._on_escape_key, add="+")
         try:
             top = self.winfo_toplevel()
             top.bind("<Control-s>", self._on_toplevel_ctrl_s)
             top.bind("<Control-S>", self._on_toplevel_ctrl_s)
+            if not getattr(top, "_handles_global_find_shortcuts", False):
+                top.bind("<Control-f>", self._on_toplevel_ctrl_f, add="+")
+                top.bind("<Control-F>", self._on_toplevel_ctrl_f, add="+")
+                top.bind("<F3>", self._on_toplevel_f3_next, add="+")
+                top.bind("<Shift-F3>", self._on_toplevel_f3_prev, add="+")
+                top.bind("<Escape>", self._on_toplevel_escape, add="+")
         except Exception:
             pass
 
@@ -122,9 +136,79 @@ class DiaryView(ctk.CTkFrame):
             pass
         return None
 
+    def open_find_bar(self, initial_query: Optional[str] = None):
+        """Abre a barra de pesquisa rápida (Ctrl + F) dentro da nota do dia."""
+        if hasattr(self, "find_bar") and self.find_bar.winfo_exists():
+            self.find_bar.open(initial_query=initial_query)
+
+    def close_find_bar(self, restore_focus: bool = True):
+        """Fecha a barra de pesquisa rápida dentro da nota do dia."""
+        if hasattr(self, "find_bar") and self.find_bar.winfo_exists() and self.find_bar.is_open:
+            self.find_bar.close(restore_focus=restore_focus)
+
+    def _on_ctrl_f(self, _event=None):
+        self.open_find_bar()
+        return "break"
+
+    def _on_f3_next(self, _event=None):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.next_match()
+            return "break"
+        return None
+
+    def _on_f3_prev(self, _event=None):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.prev_match()
+            return "break"
+        return None
+
+    def _on_escape_key(self, _event=None):
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.close(restore_focus=True)
+            return "break"
+        return None
+
+    def _on_toplevel_ctrl_f(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped():
+                self.open_find_bar()
+                return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_toplevel_f3_next(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped() and hasattr(self, "find_bar") and self.find_bar.is_open:
+                self.find_bar.next_match()
+                return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_toplevel_f3_prev(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped() and hasattr(self, "find_bar") and self.find_bar.is_open:
+                self.find_bar.prev_match()
+                return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_toplevel_escape(self, _event=None):
+        try:
+            if self.winfo_exists() and self.winfo_ismapped() and hasattr(self, "find_bar") and self.find_bar.is_open:
+                self.find_bar.close(restore_focus=True)
+                return "break"
+        except Exception:
+            pass
+        return None
+
     def pause_background_tasks(self):
         """Suspende timers secundários quando o Diário é ocultado no cache de navegação."""
         self._spellcheck_gen += 1
+        if hasattr(self, "find_bar"):
+            self.find_bar._cancel_debounce()
         for attr in ("spellcheck_timer_id", "_counts_timer_id"):
             tid = getattr(self, attr, None)
             if tid is not None:
@@ -573,6 +657,12 @@ class DiaryView(ctk.CTkFrame):
             maxundo=-1,
         )
         self.txt_content.pack(fill="both", expand=True, padx=15, pady=(6, 15))
+        self.find_bar = InNoteFindBar(
+            self.editor_container,
+            textbox=self.txt_content,
+            pack_before_widget=self.txt_content,
+            padx=12,
+        )
         self.txt_content.bind("<KeyRelease>", self._on_text_modified)
         self.txt_content._textbox.bind("<<Paste>>", self._on_paste)
         enable_undo_redo(self.txt_content, on_change_callback=self._on_text_modified)
@@ -707,8 +797,14 @@ class DiaryView(ctk.CTkFrame):
         self._update_counts(text=content)
         self._schedule_spellcheck(delay_ms=350)
 
-        # Quando já há conteúdo registrado, posiciona o cursor e rolagem no final do texto
-        if content:
+        # Sincroniza pesquisa local (Ctrl+F) se estiver aberta
+        find_has_active_match = False
+        if hasattr(self, "find_bar"):
+            self.find_bar.on_document_changed()
+            find_has_active_match = self.find_bar.is_open and bool(self.find_bar.matches)
+
+        # Quando já há conteúdo registrado e não há busca ativa posicionada, rola para o final
+        if content and not find_has_active_match:
             tb.mark_set("insert", "end-1c")
             tb.see("end-1c")
             self.after(40, self._scroll_to_end_on_load)
@@ -773,6 +869,8 @@ class DiaryView(ctk.CTkFrame):
                 return
 
         self._schedule_spellcheck()
+        if hasattr(self, "find_bar") and self.find_bar.is_open:
+            self.find_bar.refresh_if_open()
 
         # Caminho rápido durante digitação contínua quando já sabemos que há alterações não salvas
         if event is not None and self.has_unsaved_changes:
@@ -1301,6 +1399,10 @@ class DiaryView(ctk.CTkFrame):
             command=self._on_clear_syntax_colors_clicked,
         )
         menu.add_separator()
+        menu.add_command(
+            label="🔍 Localizar na Nota (Ctrl+F)",
+            command=self.open_find_bar,
+        )
         menu.add_command(
             label="Selecionar Tudo",
             command=self._select_all_text,

@@ -344,12 +344,80 @@ class MainWindow(ctk.CTk):
         # Intercepta evento de fechar janela
         self.protocol("WM_DELETE_WINDOW", self._on_close_window)
 
+        # Despacho centralizado dos atalhos de pesquisa dentro da nota (Ctrl+F, F3, Shift+F3, Esc)
+        self._handles_global_find_shortcuts = True
+        self.bind("<Control-f>", self._on_global_ctrl_f)
+        self.bind("<Control-F>", self._on_global_ctrl_f)
+        self.bind("<F3>", self._on_global_f3_next)
+        self.bind("<Shift-F3>", self._on_global_f3_prev)
+        self.bind("<Escape>", self._on_global_escape)
+
         self._show_login_screen()
         self._schedule_auto_backup_check(delay_ms=4000)
         self._schedule_reminder_check(delay_ms=3000)
         self._schedule_toast_action_poll(delay_ms=800)
         # Verifica atualizações silenciosamente em segundo plano após 2.5 segundos
         self.after(2500, self._start_background_update_check)
+
+    def _on_global_ctrl_f(self, _event=None):
+        """Abre a pesquisa rápida dentro da nota (Ctrl+F) na tela ativa, sem afetar a Busca Avançada."""
+        try:
+            view = self.active_view
+            if (
+                view is not None
+                and view.winfo_exists()
+                and bool(view.winfo_manager())
+                and hasattr(view, "open_find_bar")
+            ):
+                view.open_find_bar()
+                return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_global_f3_next(self, _event=None):
+        try:
+            view = self.active_view
+            if view is not None and view.winfo_exists() and bool(view.winfo_manager()):
+                if hasattr(view, "find_bar") and view.find_bar.is_open:
+                    view.find_bar.next_match()
+                    return "break"
+                if hasattr(view, "_next_search_match") and getattr(view, "highlight_query", ""):
+                    view._next_search_match()
+                    return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_global_f3_prev(self, _event=None):
+        try:
+            view = self.active_view
+            if view is not None and view.winfo_exists() and bool(view.winfo_manager()):
+                if hasattr(view, "find_bar") and view.find_bar.is_open:
+                    view.find_bar.prev_match()
+                    return "break"
+                if hasattr(view, "_prev_search_match") and getattr(view, "highlight_query", ""):
+                    view._prev_search_match()
+                    return "break"
+        except Exception:
+            pass
+        return None
+
+    def _on_global_escape(self, _event=None):
+        try:
+            view = self.active_view
+            if (
+                view is not None
+                and view.winfo_exists()
+                and bool(view.winfo_manager())
+                and hasattr(view, "find_bar")
+                and view.find_bar.is_open
+            ):
+                view.find_bar.close(restore_focus=True)
+                return "break"
+        except Exception:
+            pass
+        return None
 
     def _apply_centered_geometry(self):
         """
@@ -1210,6 +1278,7 @@ class MainWindow(ctk.CTk):
                 on_open_diary_date=self._open_diary_from_search,
                 diary_service=self.diary_service,
                 on_open_folder_note=self._open_note_from_import,
+                note_service=self.note_service,
             )
             self.active_view.pack(fill="both", expand=True)
 

@@ -1,6 +1,6 @@
 # Diário de Anotações Inteligente (DailyNotes) 📓
 
-**Versão atual:** `1.8.2`
+**Versão atual:** `1.9.0`
 
 O **Diário de Anotações Inteligente (DailyNotes)** é um sistema desktop completo para Windows, desenvolvido em **Python** e **CustomTkinter**, projetado para centralizar, organizar e consultar tanto **anotações diárias por data** quanto **notas técnicas/permanentes organizadas em pastas e subpastas**.
 
@@ -19,24 +19,25 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
   - **🔠 MAIÚSCULO** e **🔡 minúsculo:** Selecione qualquer trecho no texto (ou no título da nota) e converta instantaneamente para letras maiúsculas ou minúsculas.
   - **</> XML (Cor)** e **🗄️ SQL (Cor):** Formata (indenta tags XML ou padroniza cláusulas/comandos SQL) e aplica **destaque de sintaxe colorido** (tags, atributos, valores, comandos `SELECT`, `FROM`, `WHERE`, `JOIN`, funções, strings e comentários).
 - **Colagem Inteligente:** Ao colar qualquer texto (`Ctrl+V` ou menu do botão direito **📄 Colar**), o cursor é posicionado automaticamente no final do texto e a tela rola para exibir a última informação colada.
+- **Pesquisa Rápida na Nota (`Ctrl + F`):** Pressione **`Ctrl + F`** dentro da nota aberta para localizar palavras ou trechos específicos com destaque visual em tempo real, contador de resultados e navegação entre ocorrências (`Enter`, `Shift+Enter`, `F3`, `Shift+F3`, `Esc`), sem interferir na Pesquisa Avançada.
 - **Corretor Ortográfico Nativo do Windows (pt-BR) e Atalhos Rápidos (`Ctrl+Space` e `F5`):**
   - Sublinha em vermelho palavras não reconhecidas em tempo real.
   - Ao clicar com o **botão direito** sobre uma palavra sublinhada, exibe sugestões de correção imediatas do Windows, opção de **➕ Adicionar ao Dicionário** ou **👁️ Ignorar**.
-  - **`Ctrl + Space`:** Completa a sugestão do corretor ou corrige automaticamente palavras com erro ortográfico sob o cursor ou ao final do texto (compatível com `Ctrl+Z`).
+  - **`Ctrl + Space`:** Exibe uma lista interativa de sugestões de palavras para substituição na posição do cursor, permitindo selecionar a opção desejada ou confirmar com **`Enter`** (compatível com `Ctrl+Z`).
   - **`F5`:** Insere automaticamente a data e hora atual (`DD/MM/AAAA HH:MM`) na posição do cursor.
 
 ### 2. 🗂️ Notas & Pastas (Notas sem Vínculo com Datas)
 - **Organização Livre por Assunto:** Ideal para guardar scripts SQL, senhas, leiautes XML, procedimentos, links úteis e anotações de referência permanente.
 - **Pastas e Subpastas Ilimitadas:** Crie pastas principais e subpastas aninhadas, renomeie, mova (preservando a hierarquia e identificando cada pasta pelo seu ID, inclusive quando houver nomes iguais em diferentes níveis) ou exclua pastas facilmente.
-- **Formatação Rica, Cores XML/SQL, Conversão de Caixa e Atalhos:** Barra de ferramentas integrada com seletores de **Fonte** e **Tamanho**, botões **Negrito (`B`)**, **Itálico (`I`)**, **Sublinhado (`U`)**, **Riscado (`S`)**, **🔠 MAIÚSCULO**, **🔡 minúsculo**, **</> XML (Cor)**, **🗄️ SQL (Cor)** e **🎨 Limpar Cor**, atalhos **`F5`** (data/hora) e **`Ctrl+Space`** (corretor/autocompletar), histórico unificado de **Desfazer (`Ctrl+Z`) / Refazer (`Ctrl+Y`)** e detecção automática de cores ao abrir notas com XML ou SQL.
+- **Formatação Rica, Cores XML/SQL, Conversão de Caixa e Atalhos:** Barra de ferramentas integrada com seletores de **Fonte** e **Tamanho**, botões **Negrito (`B`)**, **Itálico (`I`)**, **Sublinhado (`U`)**, **Riscado (`S`)**, **🔠 MAIÚSCULO**, **🔡 minúsculo**, **</> XML (Cor)**, **🗄️ SQL (Cor)** e **🎨 Limpar Cor**, atalhos **`Ctrl+F`** (pesquisa rápida na nota), **`F5`** (data/hora) e **`Ctrl+Space`** (lista de sugestões ortográficas), histórico unificado de **Desfazer (`Ctrl+Z`) / Refazer (`Ctrl+Y`)** e detecção automática de cores ao abrir notas com XML ou SQL.
 - **Importação Direta para Pastas:** Botão **📥 Importar** para importar arquivos `.txt`, `.doc`, `.docx`, `.sql`, `.xml` e `.bat` com qualquer nome (sem precisar de formato de data), perguntando em qual pasta deseja colocar a nota ou permitindo criar uma nova pasta na hora.
 - **Mover Nota de Pasta:** Mova qualquer nota entre pastas pelo seletor no topo do editor, pelo botão **📂 Mover** ou pelo menu de opções (`⋯` / clique direito na nota).
 - **Pesquisa Exclusiva por Nome da Nota:** Possui barra de busca própria no topo da árvore lateral que filtra instantaneamente pelo título da nota (mantendo essas notas isoladas da Pesquisa Avançada do Diário).
 
 ### 3. ✅ Agendamentos & Tarefas (Gerenciador Estilo Microsoft To Do)
 - **Cadastro Completo de Tarefas:** Cadastre atividades com **Título**, **Descrição inicial**, **Data de início**, **Data prevista**, **Horário (opcional)**, **Prioridade** (Baixa, Média, Alta, Urgente), **Status** (Pendente, Em andamento, Concluída, Cancelada), **Categoria** e **Lembretes**.
-- **Histórico Cronológico de Andamento:** Registre atualizações e observações ao longo da execução dentro de cada tarefa, preservando todos os registros anteriores com data, horário e status no momento. Ao concluir, registra automaticamente a data/hora de conclusão e permite reabrir mantendo todo o histórico.
-- **Painel de Produtividade e Visão Split-View:** Indicadores clicáveis (*Pendentes*, *Em andamento*, *Concluídas*, *Atrasadas*, *Para hoje*), **8 abas de visualização**, destaque das tarefas do dia, pesquisa por título/descrição/andamento, filtros por período/status/prioridade, ordenação por 4 critérios, alteração rápida de status na listagem e painel lateral de detalhes completo.
+- **Histórico Cronológico de Andamento (Adaptativo, Copiável e Protegido):** Registre atualizações e observações ao longo da execução dentro de cada tarefa, preservando todos os registros anteriores com data, horário e status no momento. Cada item do histórico adapta sua altura ao tamanho do texto e permite selecionar/copiar o conteúdo; além disso, o botão dedicado **`📜 Histórico`** em cada card abre uma tela cronológica estritamente em modo **🔒 Somente visualização** (sem permitir edição ou exclusão dos registros).
+- **Painel de Produtividade, Grid Adaptativo e Tela Dedicada de Detalhes:** Indicadores clicáveis (*Pendentes*, *Em andamento*, *Concluídas*, *Atrasadas*, *Para hoje*), **8 abas de visualização**, destaque das tarefas do dia, pesquisa por título/descrição/andamento, filtros por período/status/prioridade, ordenação por 4 critérios e grid em largura total que adapta o tamanho dos campos ao conteúdo da tarefa exibindo a **última anotação registrada**. Ao clicar em uma tarefa (ou em **`🔍 Detalhes`**), abre-se uma nova janela dedicada com as **Informações Gerais** em modo **🔒 Somente visualização**, opções de edição/ações e o histórico completo.
 - **Notificações Nativas do Windows (Toast) Vinculadas às Tarefas:** Suporte a lembrete em data/horário específicos (com repetição), aviso no dia do vencimento, aviso antecipado e lembrete diário de tarefa atrasada (sem repetições indevidas), com botões de ação direta para abrir a tarefa ou adiar o aviso.
 
 ### 4. 🔍 Pesquisa Avançada de Alta Performance (Diário, Pastas e Arquivos)
@@ -44,8 +45,8 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 - **Identificação de Origem e Navegação `F3`:** Cada resultado exibe claramente se pertence ao **📔 Diário** ou a **📁 Pasta & Arquivos** (com caminho da pasta e título). Ao abrir o documento, todas as palavras-chave ficam destacadas e é possível navegar entre as ocorrências usando **`F3`** (próxima) e **`Shift+F3`** (anterior).
 - **Filtros Combinados:** Filtre por **Escopo**, **Data Inicial**, **Data Final**, **Data Exata**, **Ordenação** (mais recentes ou mais antigas) e **Usuário** (para administradores com permissão).
 - **Janela de Visualização (Somente Leitura) com Opção de Edição:**
-  - Ao clicar em **📖 Abrir Anotação (Leitura)** ou dar duplo clique em um resultado do diário, o sistema abre uma janela dedicada em modo **🔒 Somente Leitura** com os termos destacados e navegação `F3`; para resultados de pasta, abre diretamente na pasta correspondente em **Notas & Pastas** também com destaque e `F3`.
-  - Caso deseje alterar a anotação do diário, basta clicar em **✏️ Editar Nota** na própria janela ou em **📝 Abrir no Diário do Dia**.
+  - Ao clicar em **📖 Abrir Anotação (Leitura)** ou dar duplo clique em qualquer resultado (seja do **Diário** ou de **Pastas & Arquivos**), o sistema abre uma janela dedicada em modo **🔒 Somente Leitura** com os termos destacados, pesquisa rápida (`Ctrl+F`) e navegação `F3`/`Shift+F3`.
+  - Caso deseje alterar a anotação, basta clicar em **✏️ Editar Nota** na própria janela ou abrir diretamente no **Diário do Dia** / em **Notas & Pastas**.
 - **Exportação para Excel (CSV):** Exporte a lista de resultados filtrados para um arquivo `.csv` (UTF-8 com BOM), incluindo a origem (`Diário` ou `Pasta e Arquivos`) e o caminho/título.
 
 ### 5. 📅 Histórico & Calendário
@@ -74,7 +75,7 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 ### 8. 🎨 Tema Persistente, Novidades e Controle de Usuários
 - **Modo Escuro e Modo Claro Persistentes:** A escolha entre **Modo Escuro** e **Modo Claro** no rodapé da barra lateral é salva automaticamente no perfil do usuário e restaurada sempre que ele fizer login novamente.
 - **✨ Novidades Offline:** Botão dedicado na barra lateral para consultar o histórico completo de novidades e melhorias de cada versão diretamente no aplicativo, sem necessidade de internet.
-- **Gerenciamento de Usuários (Admin):** Cadastro de novos usuários, ativação/desativação de contas, redefinição de senhas (criptografia **Argon2id**), troca rápida de usuário sem sair da sessão e permissão para visualizar diários de outros usuários.
+- **Gerenciamento de Usuários (Admin) e Login Memorizado:** Cadastro de novos usuários, ativação/desativação de contas, redefinição de senhas (criptografia **Argon2id**), opção **Salvar usuário e senha** na tela de login com proteção nativa **Windows DPAPI** (preenchimento automático apenas quando marcada), troca rápida de usuário sem sair da sessão e permissão para visualizar diários de outros usuários.
 
 ---
 

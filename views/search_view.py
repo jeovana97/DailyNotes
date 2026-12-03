@@ -12,6 +12,11 @@ from services.search_service import SearchService
 from services.authentication_service import AuthenticationService
 from services.backup_service import BackupService
 from utils.date_utils import format_date_br, parse_date_input
+from utils.input_masks import (
+    DATE_MASK_PLACEHOLDER,
+    attach_date_mask,
+    validate_br_date_strict,
+)
 from views.components.dialogs import show_message, DiaryNoteReaderDialog, FolderNoteReaderDialog
 
 
@@ -179,27 +184,30 @@ class SearchView(ctk.CTkFrame):
         self.lbl_start = ctk.CTkLabel(self.row2, text="Data Inicial:", font=ctk.CTkFont(size=12))
         self.lbl_start.pack(side="left", padx=(0, 4))
         self.entry_start_date = ctk.CTkEntry(
-            self.row2, width=105, height=32, placeholder_text="DD/MM/AAAA", corner_radius=6
+            self.row2, width=105, height=32, placeholder_text=DATE_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_start_date.pack(side="left", padx=(0, 12))
+        attach_date_mask(self.entry_start_date, allow_empty=True)
         self.entry_start_date.bind("<Return>", lambda e: self.execute_search())
 
         # Data Final
         self.lbl_end = ctk.CTkLabel(self.row2, text="Data Final:", font=ctk.CTkFont(size=12))
         self.lbl_end.pack(side="left", padx=(0, 4))
         self.entry_end_date = ctk.CTkEntry(
-            self.row2, width=105, height=32, placeholder_text="DD/MM/AAAA", corner_radius=6
+            self.row2, width=105, height=32, placeholder_text=DATE_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_end_date.pack(side="left", padx=(0, 12))
+        attach_date_mask(self.entry_end_date, allow_empty=True)
         self.entry_end_date.bind("<Return>", lambda e: self.execute_search())
 
         # Data Exata
         self.lbl_exact = ctk.CTkLabel(self.row2, text="Data Exata:", font=ctk.CTkFont(size=12))
         self.lbl_exact.pack(side="left", padx=(0, 4))
         self.entry_exact_date = ctk.CTkEntry(
-            self.row2, width=105, height=32, placeholder_text="DD/MM/AAAA", corner_radius=6
+            self.row2, width=105, height=32, placeholder_text=DATE_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_exact_date.pack(side="left", padx=(0, 15))
+        attach_date_mask(self.entry_exact_date, allow_empty=True)
         self.entry_exact_date.bind("<Return>", lambda e: self.execute_search())
 
         # Ordenação
@@ -356,27 +364,51 @@ class SearchView(ctk.CTkFrame):
         end_str = self.entry_end_date.get().strip()
         exact_str = self.entry_exact_date.get().strip()
 
-        # Validação das datas informadas
-        start_iso = None
-        if start_str:
-            start_iso = parse_date_input(start_str)
-            if not start_iso:
-                show_message(self, "Data Inválida", "Data Inicial inválida. Use DD/MM/AAAA.", kind="warning")
-                return
+        # Validação estrita das datas informadas (formato DD/MM/AAAA)
+        ok_start, start_iso_val, err_start = validate_br_date_strict(
+            start_str, allow_empty=True, field_name="Data Inicial"
+        )
+        if hasattr(self.entry_start_date, "_input_mask"):
+            self.entry_start_date._input_mask.set_error_state(not ok_start)
+        if not ok_start:
+            show_message(self, "Data Inválida", err_start, kind="warning")
+            self.entry_start_date.focus_set()
+            return
+        start_iso = start_iso_val or None
 
-        end_iso = None
-        if end_str:
-            end_iso = parse_date_input(end_str)
-            if not end_iso:
-                show_message(self, "Data Inválida", "Data Final inválida. Use DD/MM/AAAA.", kind="warning")
-                return
+        ok_end, end_iso_val, err_end = validate_br_date_strict(
+            end_str, allow_empty=True, field_name="Data Final"
+        )
+        if hasattr(self.entry_end_date, "_input_mask"):
+            self.entry_end_date._input_mask.set_error_state(not ok_end)
+        if not ok_end:
+            show_message(self, "Data Inválida", err_end, kind="warning")
+            self.entry_end_date.focus_set()
+            return
+        end_iso = end_iso_val or None
 
-        exact_iso = None
-        if exact_str:
-            exact_iso = parse_date_input(exact_str)
-            if not exact_iso:
-                show_message(self, "Data Inválida", "Data Exata inválida. Use DD/MM/AAAA.", kind="warning")
-                return
+        ok_exact, exact_iso_val, err_exact = validate_br_date_strict(
+            exact_str, allow_empty=True, field_name="Data Exata"
+        )
+        if hasattr(self.entry_exact_date, "_input_mask"):
+            self.entry_exact_date._input_mask.set_error_state(not ok_exact)
+        if not ok_exact:
+            show_message(self, "Data Inválida", err_exact, kind="warning")
+            self.entry_exact_date.focus_set()
+            return
+        exact_iso = exact_iso_val or None
+
+        if start_iso and end_iso and start_iso > end_iso:
+            if hasattr(self.entry_end_date, "_input_mask"):
+                self.entry_end_date._input_mask.set_error_state(True)
+            show_message(
+                self,
+                "Período Inválido",
+                "A Data Inicial não pode ser posterior à Data Final.",
+                kind="warning",
+            )
+            self.entry_end_date.focus_set()
+            return
 
         order_desc = (self.combo_order.get() == "Mais recentes primeiro")
 
@@ -776,6 +808,9 @@ class SearchView(ctk.CTkFrame):
         self.entry_start_date.delete(0, "end")
         self.entry_end_date.delete(0, "end")
         self.entry_exact_date.delete(0, "end")
+        for ent in (self.entry_start_date, self.entry_end_date, self.entry_exact_date):
+            if hasattr(ent, "_input_mask"):
+                ent._input_mask.set_error_state(False)
         self.combo_scope.set("Diário e Pastas")
         self.combo_order.set("Mais recentes primeiro")
         if self.combo_user_filter:

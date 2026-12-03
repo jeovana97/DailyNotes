@@ -50,3 +50,21 @@ def validate_date(date_str: str) -> Tuple[bool, str]:
         return False, "Data inválida. Utilize o formato DD/MM/AAAA (ex: 27/10/2026)."
 
     return True, ""
+
+
+def validate_time(time_str: str) -> Tuple[bool, str]:
+    """
+    Valida se um horário inserido pelo usuário é válido no padrão HH:MM (00:00 a 23:59).
+    """
+    if not time_str or not time_str.strip():
+        return False, "O horário não pode estar vazio."
+
+    match = re.fullmatch(r"(\d{2}):(\d{2})", time_str.strip())
+    if not match:
+        return False, "Horário inválido. Utilize o formato HH:MM (ex: 14:30)."
+
+    h, m = int(match.group(1)), int(match.group(2))
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return False, "Horário fora do intervalo permitido (00:00 a 23:59)."
+
+    return True, ""

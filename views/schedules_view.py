@@ -22,6 +22,11 @@ from models.task import (
 from services.schedule_service import ScheduleService
 from services.task_service import TaskService
 from utils.date_utils import parse_date_input
+from utils.input_masks import (
+    DATE_MASK_PLACEHOLDER,
+    attach_date_mask,
+    validate_br_date_strict,
+)
 from utils.notification_utils import send_windows_notification
 from views.components.dialogs import ask_confirmation, show_message
 from views.components.task_dialogs import (
@@ -314,29 +319,45 @@ class SchedulesView(ctk.CTkFrame):
         self.opt_filter_status.set("Status: Todos")
         self.opt_filter_status.pack(side="left", padx=(0, 5))
 
+        ctk.CTkLabel(
+            filters_row,
+            text="De:",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=config.COLORS["text_muted"],
+        ).pack(side="left", padx=(2, 3))
+
         self.entry_date_from = ctk.CTkEntry(
             filters_row,
-            width=96,
+            width=102,
             height=32,
-            placeholder_text="De DD/MM/AA",
+            placeholder_text=DATE_MASK_PLACEHOLDER,
             corner_radius=7,
             font=ctk.CTkFont(size=11),
         )
-        self.entry_date_from.pack(side="left", padx=(0, 4))
-        self.entry_date_from.bind("<Return>", lambda _e: self.refresh())
-        self.entry_date_from.bind("<FocusOut>", lambda _e: self.refresh())
+        self.entry_date_from.pack(side="left", padx=(0, 5))
+        attach_date_mask(self.entry_date_from, allow_empty=True)
+        self.entry_date_from.bind("<Return>", lambda _e: self._on_date_filter_commit(show_error=True))
+        self.entry_date_from.bind("<FocusOut>", lambda _e: self._on_date_filter_commit(show_error=False))
+
+        ctk.CTkLabel(
+            filters_row,
+            text="Até:",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=config.COLORS["text_muted"],
+        ).pack(side="left", padx=(0, 3))
 
         self.entry_date_to = ctk.CTkEntry(
             filters_row,
-            width=96,
+            width=102,
             height=32,
-            placeholder_text="Até DD/MM/AA",
+            placeholder_text=DATE_MASK_PLACEHOLDER,
             corner_radius=7,
             font=ctk.CTkFont(size=11),
         )
         self.entry_date_to.pack(side="left", padx=(0, 5))
-        self.entry_date_to.bind("<Return>", lambda _e: self.refresh())
-        self.entry_date_to.bind("<FocusOut>", lambda _e: self.refresh())
+        attach_date_mask(self.entry_date_to, allow_empty=True)
+        self.entry_date_to.bind("<Return>", lambda _e: self._on_date_filter_commit(show_error=True))
+        self.entry_date_to.bind("<FocusOut>", lambda _e: self._on_date_filter_commit(show_error=False))
 
         self.opt_sort_by = ctk.CTkOptionMenu(
             filters_row,
@@ -487,6 +508,44 @@ class SchedulesView(ctk.CTkFrame):
         self.btn_sort_dir.configure(text="↓" if self.current_sort_desc else "↑")
         self.refresh()
 
+    def _on_date_filter_commit(self, show_error: bool = False):
+        ok_from, iso_from, err_from = validate_br_date_strict(
+            self.entry_date_from.get(), allow_empty=True, field_name="Data inicial do filtro"
+        )
+        if hasattr(self.entry_date_from, "_input_mask"):
+            self.entry_date_from._input_mask.set_error_state(not ok_from)
+        if not ok_from:
+            if show_error:
+                show_message(self, "Data Inválida", err_from, kind="warning")
+                self.entry_date_from.focus_set()
+            return
+
+        ok_to, iso_to, err_to = validate_br_date_strict(
+            self.entry_date_to.get(), allow_empty=True, field_name="Data final do filtro"
+        )
+        if hasattr(self.entry_date_to, "_input_mask"):
+            self.entry_date_to._input_mask.set_error_state(not ok_to)
+        if not ok_to:
+            if show_error:
+                show_message(self, "Data Inválida", err_to, kind="warning")
+                self.entry_date_to.focus_set()
+            return
+
+        if iso_from and iso_to and iso_from > iso_to:
+            if hasattr(self.entry_date_to, "_input_mask"):
+                self.entry_date_to._input_mask.set_error_state(True)
+            if show_error:
+                show_message(
+                    self,
+                    "Período Inválido",
+                    "A data inicial do filtro não pode ser posterior à data final.",
+                    kind="warning",
+                )
+                self.entry_date_to.focus_set()
+            return
+
+        self.refresh()
+
     def _clear_filters(self):
         self.current_tab = "todas"
         self.entry_search.delete(0, "end")
@@ -494,6 +553,9 @@ class SchedulesView(ctk.CTkFrame):
         self.opt_filter_status.set("Status: Todos")
         self.entry_date_from.delete(0, "end")
         self.entry_date_to.delete(0, "end")
+        for ent in (self.entry_date_from, self.entry_date_to):
+            if hasattr(ent, "_input_mask"):
+                ent._input_mask.set_error_state(False)
         self.opt_sort_by.set("Data prevista")
         self.current_sort_by = "due_date"
         self.current_sort_desc = False
@@ -537,14 +599,12 @@ class SchedulesView(ctk.CTkFrame):
         status_val = self.opt_filter_status.get()
         status_filter = "" if status_val.startswith("Status:") else self._status_label_to_key.get(status_val, "")
 
-        raw_from = self.entry_date_from.get().strip()
-        date_from = parse_date_input(raw_from) if raw_from else ""
-        if date_from is None:
+        ok_from, date_from, _ = validate_br_date_strict(self.entry_date_from.get(), allow_empty=True)
+        if not ok_from:
             date_from = ""
 
-        raw_to = self.entry_date_to.get().strip()
-        date_to = parse_date_input(raw_to) if raw_to else ""
-        if date_to is None:
+        ok_to, date_to, _ = validate_br_date_strict(self.entry_date_to.get(), allow_empty=True)
+        if not ok_to:
             date_to = ""
 
         return {

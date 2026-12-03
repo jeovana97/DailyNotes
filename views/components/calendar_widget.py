@@ -5,6 +5,7 @@ from typing import Optional, Set, Callable
 import customtkinter as ctk
 import config
 from utils.date_utils import MESES_PT, get_today_iso
+from utils.input_masks import DATE_MASK_PLACEHOLDER, attach_date_mask
 
 
 class CalendarWidget(ctk.CTkFrame):
@@ -117,7 +118,7 @@ class CalendarWidget(ctk.CTkFrame):
 
         self.entry_date = ctk.CTkEntry(
             self.edit_mode_frame,
-            placeholder_text="DD/MM/AAAA ou MM/AAAA",
+            placeholder_text=DATE_MASK_PLACEHOLDER,
             height=32,
             corner_radius=8,
             font=ctk.CTkFont(size=12),
@@ -125,6 +126,7 @@ class CalendarWidget(ctk.CTkFrame):
             border_color=config.COLORS["border_dark"],
         )
         self.entry_date.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        attach_date_mask(self.entry_date, allow_empty=False)
         self.entry_date.bind("<Return>", lambda event: self._confirm_date_input())
         self.entry_date.bind("<Escape>", lambda event: self._exit_edit_mode())
 
@@ -318,6 +320,8 @@ class CalendarWidget(ctk.CTkFrame):
         )
         self.entry_date.delete(0, "end")
         self.entry_date.insert(0, sugestao)
+        if hasattr(self.entry_date, "_input_mask"):
+            self.entry_date._input_mask.set_error_state(False)
         self.entry_date.select_range(0, "end")
         self.entry_date.focus_set()
 

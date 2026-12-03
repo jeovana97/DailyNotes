@@ -25,6 +25,14 @@ from models.task import (
     normalize_status,
 )
 from utils.date_utils import get_today_iso, parse_date_input
+from utils.input_masks import (
+    DATE_MASK_PLACEHOLDER,
+    TIME_MASK_PLACEHOLDER,
+    attach_date_mask,
+    attach_time_mask,
+    validate_br_date_strict,
+    validate_hm_time_strict,
+)
 from utils.notification_utils import send_windows_notification
 from utils.window_utils import center_modal_on_parent
 from views.components.dialogs import ask_confirmation, show_message
@@ -429,9 +437,10 @@ class TaskFormDialog(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x", pady=(0, 3))
         self.entry_start_date = ctk.CTkEntry(
-            col_start, height=34, placeholder_text="DD/MM/AAAA", corner_radius=6
+            col_start, height=34, placeholder_text=DATE_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_start_date.pack(fill="x")
+        attach_date_mask(self.entry_start_date, allow_empty=True)
 
         # Data prevista de conclusão
         col_due = ctk.CTkFrame(dates_row, fg_color="transparent")
@@ -444,9 +453,10 @@ class TaskFormDialog(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x", pady=(0, 3))
         self.entry_due_date = ctk.CTkEntry(
-            col_due, height=34, placeholder_text="DD/MM/AAAA", corner_radius=6
+            col_due, height=34, placeholder_text=DATE_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_due_date.pack(fill="x")
+        attach_date_mask(self.entry_due_date, allow_empty=True)
 
         # Horário opcional
         col_time = ctk.CTkFrame(dates_row, fg_color="transparent")
@@ -459,9 +469,10 @@ class TaskFormDialog(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x", pady=(0, 3))
         self.entry_due_time = ctk.CTkEntry(
-            col_time, height=34, placeholder_text="HH:MM (ex: 15:00)", corner_radius=6
+            col_time, height=34, placeholder_text=TIME_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_due_time.pack(fill="x")
+        attach_time_mask(self.entry_due_time, allow_empty=True)
 
         # Atalhos rápidos para Data Prevista
         quick_row = ctk.CTkFrame(self.scroll, fg_color="transparent")
@@ -614,14 +625,16 @@ class TaskFormDialog(ctk.CTkToplevel):
         custom_row.pack(fill="x", padx=(24, 0), pady=(0, 8))
 
         self.entry_rem_date = ctk.CTkEntry(
-            custom_row, width=116, height=30, placeholder_text="DD/MM/AAAA", corner_radius=6
+            custom_row, width=116, height=30, placeholder_text=DATE_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_rem_date.pack(side="left", padx=(0, 6))
+        attach_date_mask(self.entry_rem_date, allow_empty=True)
 
         self.entry_rem_time = ctk.CTkEntry(
-            custom_row, width=82, height=30, placeholder_text="HH:MM", corner_radius=6
+            custom_row, width=82, height=30, placeholder_text=TIME_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_rem_time.pack(side="left", padx=(0, 6))
+        attach_time_mask(self.entry_rem_time, allow_empty=True)
 
         self.opt_rem_repeat = ctk.CTkOptionMenu(
             custom_row,
@@ -646,10 +659,11 @@ class TaskFormDialog(ctk.CTkToplevel):
             checkbox_height=18,
         ).pack(side="left")
         self.entry_due_day_time = ctk.CTkEntry(
-            due_day_row, width=78, height=28, placeholder_text="09:00", corner_radius=6
+            due_day_row, width=78, height=28, placeholder_text=TIME_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_due_day_time.insert(0, "09:00")
         self.entry_due_day_time.pack(side="left", padx=(8, 0))
+        attach_time_mask(self.entry_due_day_time, allow_empty=False)
 
         # 5.3 Aviso antecipado
         adv_row = ctk.CTkFrame(self.rem_options_frame, fg_color="transparent")
@@ -686,10 +700,11 @@ class TaskFormDialog(ctk.CTkToplevel):
             checkbox_height=18,
         ).pack(side="left")
         self.entry_overdue_time = ctk.CTkEntry(
-            overdue_row, width=78, height=28, placeholder_text="09:00", corner_radius=6
+            overdue_row, width=78, height=28, placeholder_text=TIME_MASK_PLACEHOLDER, corner_radius=6
         )
         self.entry_overdue_time.insert(0, "09:00")
         self.entry_overdue_time.pack(side="left", padx=(8, 0))
+        attach_time_mask(self.entry_overdue_time, allow_empty=False)
 
         # --- RODAPÉ DE AÇÕES ---
         btn_row = ctk.CTkFrame(self.outer, fg_color="transparent")
@@ -741,11 +756,17 @@ class TaskFormDialog(ctk.CTkToplevel):
         br = target.strftime("%d/%m/%Y")
         self.entry_due_date.delete(0, "end")
         self.entry_due_date.insert(0, br)
+        if hasattr(self.entry_due_date, "_input_mask"):
+            self.entry_due_date._input_mask.set_error_state(False)
         if not self.entry_rem_date.get().strip():
             self.entry_rem_date.insert(0, br)
+            if hasattr(self.entry_rem_date, "_input_mask"):
+                self.entry_rem_date._input_mask.set_error_state(False)
 
     def _clear_due_date(self):
         self.entry_due_date.delete(0, "end")
+        if hasattr(self.entry_due_date, "_input_mask"):
+            self.entry_due_date._input_mask.set_error_state(False)
 
     def _populate_initial_values(self):
         today_br = format_iso_date_br(get_today_iso())
@@ -822,29 +843,35 @@ class TaskFormDialog(ctk.CTkToplevel):
         else:
             self.rem_options_frame.pack_forget()
 
-    def _parse_optional_br_date(self, raw: str, field_name: str) -> Optional[str]:
-        val = (raw or "").strip()
-        if not val:
-            return ""
-        iso = parse_date_input(val)
-        if not iso:
-            show_message(self, "Data Inválida", f"{field_name} inválida. Use o formato DD/MM/AAAA.", kind="warning")
+    def _parse_optional_br_date(
+        self, raw: str, field_name: str, entry: Optional[ctk.CTkEntry] = None
+    ) -> Optional[str]:
+        ok, iso, err = validate_br_date_strict(raw, allow_empty=True, field_name=field_name)
+        if entry is not None and hasattr(entry, "_input_mask"):
+            entry._input_mask.set_error_state(not ok)
+        if not ok:
+            show_message(self, "Data Inválida", err, kind="warning")
+            if entry is not None and entry.winfo_exists():
+                entry.focus_set()
             return None
         return iso
 
-    def _validate_hm(self, raw: str, field_name: str, allow_empty: bool = False) -> Optional[str]:
-        val = (raw or "").strip()
-        if not val:
-            return "" if allow_empty else "09:00"
-        parts = val.split(":")
-        if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
-            show_message(self, "Horário Inválido", f"{field_name} inválido. Use HH:MM (ex: 14:30).", kind="warning")
+    def _validate_hm(
+        self,
+        raw: str,
+        field_name: str,
+        allow_empty: bool = False,
+        entry: Optional[ctk.CTkEntry] = None,
+    ) -> Optional[str]:
+        ok, hhmm, err = validate_hm_time_strict(raw, allow_empty=allow_empty, field_name=field_name)
+        if entry is not None and hasattr(entry, "_input_mask"):
+            entry._input_mask.set_error_state(not ok)
+        if not ok:
+            show_message(self, "Horário Inválido", err, kind="warning")
+            if entry is not None and entry.winfo_exists():
+                entry.focus_set()
             return None
-        h, m = int(parts[0]), int(parts[1])
-        if not (0 <= h <= 23 and 0 <= m <= 59):
-            show_message(self, "Horário Inválido", f"{field_name} fora do intervalo 00:00 a 23:59.", kind="warning")
-            return None
-        return f"{h:02d}:{m:02d}"
+        return hhmm
 
     def _on_save(self):
         title = self.entry_title.get().strip()
@@ -853,15 +880,21 @@ class TaskFormDialog(ctk.CTkToplevel):
             self.entry_title.focus_set()
             return
 
-        start_iso = self._parse_optional_br_date(self.entry_start_date.get(), "Data de início")
+        start_iso = self._parse_optional_br_date(
+            self.entry_start_date.get(), "Data de início", entry=self.entry_start_date
+        )
         if start_iso is None:
             return
 
-        due_iso = self._parse_optional_br_date(self.entry_due_date.get(), "Data prevista")
+        due_iso = self._parse_optional_br_date(
+            self.entry_due_date.get(), "Data prevista", entry=self.entry_due_date
+        )
         if due_iso is None:
             return
 
-        due_time = self._validate_hm(self.entry_due_time.get(), "Horário previsto", allow_empty=True)
+        due_time = self._validate_hm(
+            self.entry_due_time.get(), "Horário previsto", allow_empty=True, entry=self.entry_due_time
+        )
         if due_time is None:
             return
 
@@ -875,17 +908,27 @@ class TaskFormDialog(ctk.CTkToplevel):
 
         if reminder_enabled:
             if self.var_rem_custom.get():
-                rem_date_iso = self._parse_optional_br_date(self.entry_rem_date.get(), "Data do lembrete")
+                rem_date_iso = self._parse_optional_br_date(
+                    self.entry_rem_date.get(), "Data do lembrete", entry=self.entry_rem_date
+                )
                 if not rem_date_iso:
                     if rem_date_iso == "":
+                        if hasattr(self.entry_rem_date, "_input_mask"):
+                            self.entry_rem_date._input_mask.set_error_state(True)
                         show_message(
                             self,
                             "Lembrete Incompleto",
                             "Informe a data do lembrete específico (DD/MM/AAAA).",
                             kind="warning",
                         )
+                        self.entry_rem_date.focus_set()
                     return
-                rem_time = self._validate_hm(self.entry_rem_time.get(), "Horário do lembrete", allow_empty=False)
+                rem_time = self._validate_hm(
+                    self.entry_rem_time.get(),
+                    "Horário do lembrete",
+                    allow_empty=False,
+                    entry=self.entry_rem_time,
+                )
                 if rem_time is None:
                     return
                 rep_key = self._repeat_label_to_key.get(self.opt_rem_repeat.get(), "none")
@@ -910,7 +953,10 @@ class TaskFormDialog(ctk.CTkToplevel):
                     )
                     return
                 dd_time = self._validate_hm(
-                    self.entry_due_day_time.get(), "Horário do aviso de vencimento", allow_empty=False
+                    self.entry_due_day_time.get(),
+                    "Horário do aviso de vencimento",
+                    allow_empty=False,
+                    entry=self.entry_due_day_time,
                 )
                 if dd_time is None:
                     return
@@ -956,7 +1002,10 @@ class TaskFormDialog(ctk.CTkToplevel):
                     )
                     return
                 ov_time = self._validate_hm(
-                    self.entry_overdue_time.get(), "Horário do lembrete de atraso", allow_empty=False
+                    self.entry_overdue_time.get(),
+                    "Horário do lembrete de atraso",
+                    allow_empty=False,
+                    entry=self.entry_overdue_time,
                 )
                 if ov_time is None:
                     return

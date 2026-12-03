@@ -12,6 +12,14 @@ from services.backup_service import BackupService
 from services.diary_service import DiaryService
 from services.spellcheck_service import WindowsSpellCheckService
 from utils.date_utils import format_date_br, parse_date_input, get_today_iso
+from utils.input_masks import (
+    DATE_MASK_PLACEHOLDER,
+    TIME_MASK_PLACEHOLDER,
+    attach_date_mask,
+    attach_time_mask,
+    validate_br_date_strict,
+    validate_hm_time_strict,
+)
 from utils.text_utils import normalize_text
 from views.components.dialogs import show_message, ask_confirmation
 
@@ -304,11 +312,12 @@ class BackupView(ctk.CTkFrame):
             dt_row,
             width=115,
             height=34,
-            placeholder_text="DD/MM/AAAA",
+            placeholder_text=DATE_MASK_PLACEHOLDER,
             corner_radius=8,
             font=ctk.CTkFont(size=13),
         )
         self.entry_auto_date.pack(side="left", padx=(0, 6))
+        attach_date_mask(self.entry_auto_date, allow_empty=False)
 
         self.btn_today_auto = ctk.CTkButton(
             dt_row,
@@ -336,11 +345,12 @@ class BackupView(ctk.CTkFrame):
             dt_row,
             width=85,
             height=34,
-            placeholder_text="18:00",
+            placeholder_text=TIME_MASK_PLACEHOLDER,
             corner_radius=8,
             font=ctk.CTkFont(size=13),
         )
         self.entry_auto_time.pack(side="left", padx=(0, 18))
+        attach_time_mask(self.entry_auto_time, allow_empty=False)
 
         self.repeat_daily_var = tk.BooleanVar(value=True)
         self.chk_repeat_daily = ctk.CTkCheckBox(
@@ -616,9 +626,13 @@ class BackupView(ctk.CTkFrame):
         sched_date_iso = settings.get("schedule_date") or get_today_iso()
         self.entry_auto_date.delete(0, "end")
         self.entry_auto_date.insert(0, format_date_br(sched_date_iso))
+        if hasattr(self.entry_auto_date, "_input_mask"):
+            self.entry_auto_date._input_mask.set_error_state(False)
 
         self.entry_auto_time.delete(0, "end")
         self.entry_auto_time.insert(0, settings.get("schedule_time", "18:00"))
+        if hasattr(self.entry_auto_time, "_input_mask"):
+            self.entry_auto_time._input_mask.set_error_state(False)
 
         self.repeat_daily_var.set(bool(settings.get("repeat_daily", True)))
         self.refresh_auto_backup_status()
@@ -660,6 +674,8 @@ class BackupView(ctk.CTkFrame):
     def _set_auto_date_today(self):
         self.entry_auto_date.delete(0, "end")
         self.entry_auto_date.insert(0, format_date_br(get_today_iso()))
+        if hasattr(self.entry_auto_date, "_input_mask"):
+            self.entry_auto_date._input_mask.set_error_state(False)
 
     def _handle_browse_auto_backup_dir(self):
         current_dir = self.entry_auto_dir.get().strip()
@@ -694,22 +710,35 @@ class BackupView(ctk.CTkFrame):
         raw_time = self.entry_auto_time.get().strip()
         repeat_daily = bool(self.repeat_daily_var.get())
 
-        date_iso = parse_date_input(raw_date) if raw_date else get_today_iso()
-        if not date_iso:
-            show_message(
-                self,
-                "Data Inválida",
-                "Informe a Data do Backup no formato DD/MM/AAAA (ex: 05/11/2026).",
-                kind="warning",
+        if raw_date:
+            ok_date, date_iso, err_date = validate_br_date_strict(
+                raw_date, allow_empty=False, field_name="Data do Backup"
             )
+        else:
+            ok_date, date_iso, err_date = True, get_today_iso(), ""
+
+        if hasattr(self.entry_auto_date, "_input_mask"):
+            self.entry_auto_date._input_mask.set_error_state(not ok_date)
+        if not ok_date:
+            show_message(self, "Data Inválida", err_date, kind="warning")
             self.entry_auto_date.focus_set()
+            return
+
+        ok_time, norm_time, err_time = validate_hm_time_strict(
+            raw_time, allow_empty=False, field_name="Horário do Backup"
+        )
+        if hasattr(self.entry_auto_time, "_input_mask"):
+            self.entry_auto_time._input_mask.set_error_state(not ok_time)
+        if not ok_time:
+            show_message(self, "Horário Inválido", err_time, kind="warning")
+            self.entry_auto_time.focus_set()
             return
 
         ok, msg = self.backup_service.save_auto_backup_settings(
             enabled=enabled,
             target_dir=target_dir,
             schedule_date_iso=date_iso,
-            schedule_time=raw_time,
+            schedule_time=norm_time,
             repeat_daily=repeat_daily,
         )
         if not ok:

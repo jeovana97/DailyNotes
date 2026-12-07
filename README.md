@@ -1,6 +1,6 @@
 # Diário de Anotações Inteligente (DailyNotes) 📓
 
-**Versão atual:** `1.9.0`
+**Versão atual:** `1.10.0`
 
 O **Diário de Anotações Inteligente (DailyNotes)** é um sistema desktop completo para Windows, desenvolvido em **Python** e **CustomTkinter**, projetado para centralizar, organizar e consultar tanto **anotações diárias por data** quanto **notas técnicas/permanentes organizadas em pastas e subpastas**.
 
@@ -18,7 +18,11 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
   - **Fonte, Tamanho e Estilos (`B`, `I`, `U`, `S`):** Selecione a família da fonte, o tamanho e combine **Negrito (`Ctrl+B`)**, **Itálico (`Ctrl+I`)**, **Sublinhado (`Ctrl+U`)** e **Riscado** sobre trechos selecionados ou no texto inteiro, com persistência automática sem afetar a pesquisa FTS5 ou a exportação, e suporte completo a **Desfazer (`Ctrl+Z`) / Refazer (`Ctrl+Y`)** para todas as edições e botões de ação.
   - **🔠 MAIÚSCULO** e **🔡 minúsculo:** Selecione qualquer trecho no texto (ou no título da nota) e converta instantaneamente para letras maiúsculas ou minúsculas.
   - **</> XML (Cor)** e **🗄️ SQL (Cor):** Formata (indenta tags XML ou padroniza cláusulas/comandos SQL) e aplica **destaque de sintaxe colorido** (tags, atributos, valores, comandos `SELECT`, `FROM`, `WHERE`, `JOIN`, funções, strings e comentários).
-- **Colagem Inteligente:** Ao colar qualquer texto (`Ctrl+V` ou menu do botão direito **📄 Colar**), o cursor é posicionado automaticamente no final do texto e a tela rola para exibir a última informação colada.
+- **Colagem Inteligente e Imagens Inline (`🖼️`):**
+  - Insira imagens do computador ou cole prints da área de transferência diretamente no corpo das notas (no **Diário do Dia**, em **Notas & Pastas** e nas janelas de leitura/edição), respeitando a posição exata no texto, com miniatura nítida, visualização ampliada com zoom, exclusão durante edição e suporte completo a `Ctrl+Z`/`Ctrl+Y`.
+  - Os arquivos de imagem ficam armazenados na pasta dedicada `images/` na raiz do aplicativo (com caminhos relativos portáteis e deduplicação SHA-256), mantendo o banco SQLite leve.
+  - **Copiar e Transferir Texto + Imagens (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`):** Preserve textos, formatação rica e imagens nas posições exatas ao copiar tanto entre notas do aplicativo quanto para **Microsoft Word**, **navegadores** e **editores web** (via `Rich Text Format`, `HTML Format` com imagens embutidas em Base64, `CF_DIB` e `PNG`, sem depender de caminhos locais).
+  - Ao colar qualquer texto (`Ctrl+V` ou menu do botão direito **📄 Colar**), o cursor é posicionado automaticamente no final do texto e a tela rola para exibir a última informação colada.
 - **Pesquisa Rápida na Nota (`Ctrl + F`):** Pressione **`Ctrl + F`** dentro da nota aberta para localizar palavras ou trechos específicos com destaque visual em tempo real, contador de resultados e navegação entre ocorrências (`Enter`, `Shift+Enter`, `F3`, `Shift+F3`, `Esc`), sem interferir na Pesquisa Avançada.
 - **Corretor Ortográfico Nativo do Windows (pt-BR) e Atalhos Rápidos (`Ctrl+Space` e `F5`):**
   - Sublinha em vermelho palavras não reconhecidas em tempo real.
@@ -64,18 +68,18 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 - **🔤 Dicionário do Corretor Ortográfico:**
   - Visualize todas as palavras personalizadas adicionadas ao corretor ortográfico.
   - Adicione novas palavras (siglas, termos técnicos, comandos) ou remova palavras cadastradas a qualquer momento.
-- **🛡️ Cópia de Segurança Manual e Automática (`.db`):**
-  - **Backup Manual:** Gera a qualquer momento uma cópia íntegra do banco SQLite (`conn.backup()`).
+- **🛡️ Cópia de Segurança Manual e Automática (`.db` + Imagens Incrementais):**
+  - **Backup Manual e Incremental de Imagens:** Gera a qualquer momento uma cópia íntegra do banco SQLite (`conn.backup()`) acompanhada de **backup incremental da pasta `images/`** em duas fases: copia somente imagens novas ou modificadas, não recopia arquivos inalterados e sincroniza exclusões com segurança somente após a conclusão bem-sucedida do backup.
   - **⏰ Configuração de Backup Automático:**
     - Ative o agendamento automático escolhendo o **📁 Local para salvar o arquivo**, a **📅 Data do Backup** e o **🕒 Horário do Backup (`HH:MM`)**, com opção de **Repetir diariamente neste horário**.
-    - O sistema monitora o agendamento em segundo plano e gera automaticamente o arquivo `.db` na pasta configurada, exibindo o registro do último backup gerado.
-- **🔄 Restauração Segura:** Valida o arquivo `.db`/`.bak` selecionado e cria uma cópia preventiva de segurança antes de restaurar.
+    - O sistema monitora o agendamento em segundo plano e gera automaticamente o arquivo `.db` (com sincronização incremental das imagens) na pasta configurada, exibindo o registro do último backup gerado.
+- **🔄 Restauração Segura:** Valida o arquivo `.db`/`.bak` selecionado, restaura o banco SQLite junto com todas as imagens vinculadas e cria uma cópia preventiva de segurança antes de restaurar.
 - **📂 Exportação em Lote para TXT:** Exporta todas as anotações do diário para uma pasta em arquivos individuais `DD MM AAAA.txt`.
 
 ### 8. 🎨 Tema Persistente, Novidades e Controle de Usuários
 - **Modo Escuro e Modo Claro Persistentes:** A escolha entre **Modo Escuro** e **Modo Claro** no rodapé da barra lateral é salva automaticamente no perfil do usuário e restaurada sempre que ele fizer login novamente.
 - **✨ Novidades Offline:** Botão dedicado na barra lateral para consultar o histórico completo de novidades e melhorias de cada versão diretamente no aplicativo, sem necessidade de internet.
-- **Gerenciamento de Usuários (Admin) e Login Memorizado:** Cadastro de novos usuários, ativação/desativação de contas, redefinição de senhas (criptografia **Argon2id**), opção **Salvar usuário e senha** na tela de login com proteção nativa **Windows DPAPI** (preenchimento automático apenas quando marcada), troca rápida de usuário sem sair da sessão e permissão para visualizar diários de outros usuários.
+- **Gerenciamento de Usuários (Admin), Login Memorizado e Recuperação de Senha por CPF:** Cadastro de novos usuários com **CPF obrigatório** (máscara `000.000.000-00` e validação dos dígitos verificadores), ativação/desativação de contas, redefinição de senhas (criptografia **Argon2id**), fluxo **Esqueci minha senha** na tela de login validando o CPF cadastrado (com armazenamento seguro por hash, proteção anti-enumeração e bloqueio progressivo contra tentativas repetidas), solicitação de cadastro de CPF no próximo acesso para contas existentes, opção **Salvar usuário e senha** com proteção nativa **Windows DPAPI** e troca rápida de usuário sem sair da sessão.
 
 ---
 
@@ -88,7 +92,7 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
    - Confirme ou escolha a pasta de instalação (padrão: `%LOCALAPPDATA%\Programs\DiarioAnotacoes`).
    - Marque as opções para criar atalhos na **Área de Trabalho** e no **Menu Iniciar**.
    - Clique em **🚀 Instalar Agora**.
-4. Ao abrir o aplicativo pela primeira vez, cadastre o **Administrador Inicial** informando nome completo, usuário e senha.
+4. Ao abrir o aplicativo pela primeira vez, cadastre o **Administrador Inicial** informando nome completo, usuário, CPF e senha.
 
 ### Opção 2: Executando a partir do Código-Fonte (Python)
 

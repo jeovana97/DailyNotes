@@ -53,6 +53,29 @@ DATA_DIR = _resolve_data_dir()
 # Caminho do banco de dados SQLite
 DB_PATH = os.path.join(DATA_DIR, "diario.db")
 
+# Pasta específica na raiz do aplicativo para armazenar arquivos de imagem das notas
+# (separada do banco de dados SQLite, usando caminhos relativos no banco)
+IMAGES_DIR_NAME = "images"
+
+
+def _resolve_images_dir() -> str:
+    local_images = os.path.join(BASE_DIR, IMAGES_DIR_NAME)
+    try:
+        os.makedirs(local_images, exist_ok=True)
+        probe_file = os.path.join(local_images, ".write_probe")
+        with open(probe_file, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe_file)
+        return local_images
+    except Exception:
+        # Fallback seguro quando instalado em diretório protegido (ex: C:\Program Files\DiarioAnotacoes)
+        fallback_images = os.path.join(os.path.dirname(DATA_DIR), IMAGES_DIR_NAME)
+        os.makedirs(fallback_images, exist_ok=True)
+        return fallback_images
+
+
+IMAGES_DIR = _resolve_images_dir()
+
 # Configurações visuais do CustomTkinter
 APPEARANCE_MODE = "dark"  # "dark" ou "light"
 DEFAULT_COLOR_THEME = "blue"  # "blue", "green", "dark-blue"

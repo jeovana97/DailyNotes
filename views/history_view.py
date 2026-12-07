@@ -6,11 +6,13 @@ import config
 from models.user import User
 from models.diary import DiaryEntry
 from services.diary_service import DiaryService
+from services.image_service import ImageService, extract_image_paths_from_formatting
 from utils.date_utils import format_date_br, format_date_long_br, get_today_iso, MESES_PT
 from utils.syntax_highlighter import configure_syntax_tags, auto_highlight_content, clear_syntax_tags
 from utils.rich_text import RichTextController
 from views.components.calendar_widget import CalendarWidget
 from views.components.dialogs import DiaryNoteReaderDialog
+from views.components.note_images import EditorImageManager
 
 
 class HistoryView(ctk.CTkFrame):
@@ -215,6 +217,14 @@ class HistoryView(ctk.CTkFrame):
         )
         self.txt_day_preview.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         configure_syntax_tags(self.txt_day_preview._textbox)
+        self._preview_image_service = ImageService(db_path=self.diary_service.db_path)
+        self._preview_image_manager = EditorImageManager(
+            self.txt_day_preview,
+            image_service=self._preview_image_service,
+            read_only=True,
+            max_width=460,
+            max_height=280,
+        )
         self._preview_rich_text = RichTextController(self.txt_day_preview, default_size=14)
 
     def _refresh_month_data(self, year: int, month: int):
@@ -255,11 +265,17 @@ class HistoryView(ctk.CTkFrame):
         self.lbl_detail_date.configure(text=long_date)
 
         entry = self.diary_service.get_entry_by_date(self.current_user.id, self.selected_date_iso)
-        if entry and entry.content.strip():
-            words = len(entry.content.split())
+        entry_imgs = extract_image_paths_from_formatting(getattr(entry, "formatting_json", "")) if entry else []
+        if entry and (entry.content.strip() or entry_imgs):
+            words = len(entry.content.split()) if entry.content.strip() else 0
             chars = len(entry.content)
+            img_info = (
+                f" | 🖼️ {len(entry_imgs)} {'imagem' if len(entry_imgs) == 1 else 'imagens'}"
+                if entry_imgs
+                else ""
+            )
             self.lbl_detail_status.configure(
-                text=f"🟢 Possui anotação registrada\n({words} palavras | {chars:,} caracteres)\nÚltima alteração: {entry.updated_at}",
+                text=f"🟢 Possui anotação registrada\n({words} palavras | {chars:,} caracteres{img_info})\nÚltima alteração: {entry.updated_at}",
                 text_color=config.COLORS["success"],
             )
             self.btn_open_selected.configure(text="📖 Abrir Anotação (Leitura)")
@@ -320,20 +336,29 @@ class HistoryView(ctk.CTkFrame):
             )
             lbl_date.pack(side="left")
 
-            words = len(item.content.split())
+            words = len(item.content.split()) if item.content.strip() else 0
+            item_imgs = extract_image_paths_from_formatting(getattr(item, "formatting_json", ""))
+            img_badge = (
+                f" | 🖼️ {len(item_imgs)} {'imagem' if len(item_imgs) == 1 else 'imagens'}"
+                if item_imgs
+                else ""
+            )
             lbl_words = ctk.CTkLabel(
                 top_row,
-                text=f"{words} palavras | Alterado: {item.updated_at}",
+                text=f"{words} palavras{img_badge} | Alterado: {item.updated_at}",
                 font=ctk.CTkFont(size=11),
                 text_color=config.COLORS["text_muted"],
             )
             lbl_words.pack(side="right")
 
             # Trecho inicial
-            first_lines = item.content.strip().split("\n")
-            preview = first_lines[0][:140] + ("..." if len(first_lines[0]) > 140 else "")
-            if len(first_lines) > 1 and len(preview) < 100:
-                preview += " / " + first_lines[1][:80]
+            if item.content.strip():
+                first_lines = item.content.strip().split("\n")
+                preview = first_lines[0][:140] + ("..." if len(first_lines[0]) > 140 else "")
+                if len(first_lines) > 1 and len(preview) < 100:
+                    preview += " / " + first_lines[1][:80]
+            else:
+                preview = f"🖼️ Anotação com {len(item_imgs)} {'imagem anexada' if len(item_imgs) == 1 else 'imagens anexadas'}."
 
             lbl_preview = ctk.CTkLabel(
                 card,
@@ -379,13 +404,20 @@ class HistoryView(ctk.CTkFrame):
         entry = self.diary_service.get_entry_by_date(self.current_user.id, date_iso)
 
         self.txt_day_preview.configure(state="normal")
+        self._preview_image_manager.clear(release_pending=False)
         self.txt_day_preview.delete("1.0", "end")
 
-        if entry and entry.content.strip():
-            words = len(entry.content.split())
+        entry_imgs = extract_image_paths_from_formatting(getattr(entry, "formatting_json", "")) if entry else []
+        if entry and (entry.content.strip() or entry_imgs):
+            words = len(entry.content.split()) if entry.content.strip() else 0
             chars = len(entry.content)
+            img_info = (
+                f" | 🖼️ {len(entry_imgs)} {'imagem' if len(entry_imgs) == 1 else 'imagens'}"
+                if entry_imgs
+                else ""
+            )
             self.lbl_preview_meta.configure(
-                text=f"🟢 {words} palavras | {chars:,} caracteres | Alterado em: {entry.updated_at}",
+                text=f"🟢 {words} palavras | {chars:,} caracteres{img_info} | Alterado em: {entry.updated_at}",
                 text_color=config.COLORS["success"],
             )
             self.btn_preview_open.configure(text="📖 Abrir / Editar")
@@ -428,3 +460,7 @@ class HistoryView(ctk.CTkFrame):
 
     def _on_open_current_selected(self):
         self._open_date(self.selected_date_iso)
+
+    def refresh_theme(self):
+        if hasattr(self, "_preview_image_manager"):
+            self._preview_image_manager.apply_theme()

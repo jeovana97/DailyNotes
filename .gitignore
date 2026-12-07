@@ -12,8 +12,9 @@ env/
 build/
 dist/
 
-# Banco de dados local, backups e logs de execução (dados pessoais do usuário)
+# Banco de dados local, imagens das notas, backups e logs de execução (dados pessoais do usuário)
 data/
+images/
 *.db
 *.db-shm
 *.db-wal

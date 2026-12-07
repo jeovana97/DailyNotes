@@ -6,12 +6,32 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT UNIQUE NOT NULL COLLATE NOCASE,
     full_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
+    cpf_hash TEXT DEFAULT NULL, -- Hash seguro (Argon2id/PBKDF2) do CPF normalizado (11 dígitos)
+    cpf_lookup_digest TEXT DEFAULT NULL, -- Digest HMAC-SHA256 para unicidade sem armazenar CPF em texto puro
+    cpf_last2 TEXT NOT NULL DEFAULT '', -- 2 últimos dígitos apenas para exibição mascarada (•••.•••.•••-XX)
     role TEXT NOT NULL DEFAULT 'user', -- 'admin' ou 'user'
     can_view_all_diaries INTEGER NOT NULL DEFAULT 0, -- 1 = autorizado a ver diários de outros usuários
     is_active INTEGER NOT NULL DEFAULT 1, -- 1 = ativo, 0 = inativo
     theme_preference TEXT NOT NULL DEFAULT 'dark', -- 'dark' ou 'light'
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+"""
+
+CREATE_USERS_INDEXES = """
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_cpf_lookup_unique
+    ON users(cpf_lookup_digest)
+    WHERE cpf_lookup_digest IS NOT NULL AND cpf_lookup_digest != '';
+"""
+
+# Tabela para controle persistente anti-força bruta na recuperação de senha por CPF
+CREATE_PASSWORD_RECOVERY_ATTEMPTS_TABLE = """
+CREATE TABLE IF NOT EXISTS password_recovery_attempts (
+    attempt_key TEXT PRIMARY KEY,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    first_failed_at REAL NOT NULL DEFAULT 0,
+    locked_until REAL NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -314,4 +334,53 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tarefas_legacy_schedule ON tarefas(legacy_
 CREATE INDEX IF NOT EXISTS idx_historico_tarefas_task ON historico_tarefas(task_id, created_at, id);
 CREATE INDEX IF NOT EXISTS idx_lembretes_tarefas_task ON lembretes_tarefas(task_id);
 CREATE INDEX IF NOT EXISTS idx_lembretes_tarefas_active ON lembretes_tarefas(is_active, is_sent, reminder_type);
+"""
+
+# ==============================================================================
+# IMAGENS EMBUTIDAS NAS NOTAS (Armazenamento em arquivos externos + referências relativas)
+# ==============================================================================
+
+CREATE_NOTE_IMAGES_TABLE = """
+CREATE TABLE IF NOT EXISTS note_images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    relative_path TEXT UNIQUE NOT NULL, -- Caminho relativo POSIX: images/YYYY/MM/<hash>.<ext>
+    original_name TEXT NOT NULL DEFAULT '',
+    file_hash TEXT NOT NULL,            -- SHA-256 hex para deduplicação e verificação de integridade
+    mime_type TEXT NOT NULL DEFAULT 'image/png',
+    file_size INTEGER NOT NULL DEFAULT 0,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+"""
+
+CREATE_NOTE_IMAGE_LINKS_TABLE = """
+CREATE TABLE IF NOT EXISTS note_image_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    image_id INTEGER NOT NULL,
+    owner_type TEXT NOT NULL,           -- 'diary' ou 'note'
+    owner_id INTEGER NOT NULL,          -- diaries.id ou notes.id
+    position_index TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(image_id) REFERENCES note_images(id) ON DELETE CASCADE,
+    CONSTRAINT uq_image_owner UNIQUE(image_id, owner_type, owner_id)
+);
+"""
+
+CREATE_NOTE_IMAGES_INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_note_images_hash ON note_images(file_hash);
+CREATE INDEX IF NOT EXISTS idx_note_image_links_owner ON note_image_links(owner_type, owner_id);
+CREATE INDEX IF NOT EXISTS idx_note_image_links_image ON note_image_links(image_id);
+"""
+
+CREATE_NOTE_IMAGES_TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS trg_diaries_img_ad AFTER DELETE ON diaries
+BEGIN
+    DELETE FROM note_image_links WHERE owner_type = 'diary' AND owner_id = old.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_notes_img_ad AFTER DELETE ON notes
+BEGIN
+    DELETE FROM note_image_links WHERE owner_type = 'note' AND owner_id = old.id;
+END;
 """

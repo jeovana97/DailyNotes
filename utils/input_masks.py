@@ -24,6 +24,7 @@ import config
 
 DATE_MASK_PLACEHOLDER = "DD/MM/AAAA"
 TIME_MASK_PLACEHOLDER = "HH:MM"
+CPF_MASK_PLACEHOLDER = "000.000.000-00"
 
 _CONTROL_KEYSYMS = {
     "Left",
@@ -80,9 +81,53 @@ def format_time_digits(digits: str, trailing_sep: bool = False) -> str:
     n = len(d)
     if n == 0:
         return ""
+        
     if n <= 2:
         return f"{d}:" if (trailing_sep and n == 2) else d
     return f"{d[:2]}:{d[2:4]}"
+
+
+def format_cpf_digits(digits: str, trailing_sep: bool = False) -> str:
+    """Formata até 11 dígitos na máscara 000.000.000-00."""
+    d = extract_digits(digits, 11)
+    n = len(d)
+    if n == 0:
+        return ""
+    if n <= 3:
+        return f"{d}." if (trailing_sep and n == 3) else d
+    if n <= 6:
+        base = f"{d[:3]}.{d[3:]}"
+        return f"{base}." if (trailing_sep and n == 6) else base
+    if n <= 9:
+        base = f"{d[:3]}.{d[3:6]}.{d[6:]}"
+        return f"{base}-" if (trailing_sep and n == 9) else base
+    return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:11]}"
+
+
+def normalize_pasted_cpf(raw: str) -> str:
+    """Normaliza texto colado em um campo de CPF para o padrão 000.000.000-00."""
+    digits = extract_digits(raw or "", 11)
+    return format_cpf_digits(digits, trailing_sep=False)
+
+
+def validate_cpf_strict(
+    value: str,
+    allow_empty: bool = False,
+    field_name: str = "CPF",
+) -> Tuple[bool, str, str]:
+    """Valida estritamente um CPF retornando (valido, cpf_formatado, erro)."""
+    from utils.validators import format_cpf, validate_cpf
+
+    val = (value or "").strip()
+    if not val:
+        if allow_empty:
+            return True, "", ""
+        return False, "", f"Informe o {field_name} no formato 000.000.000-00."
+
+    ok, digits, err = validate_cpf(val)
+    if not ok:
+        return False, "", err
+    return True, format_cpf(digits), ""
 
 
 def is_plausible_date_prefix(digits: str) -> bool:
@@ -268,16 +313,28 @@ class MaskedEntryController:
         allow_empty: bool = True,
         on_change: Optional[Callable[[str], None]] = None,
     ):
-        if kind not in ("date", "time"):
+        if kind not in ("date", "time", "cpf"):
             raise ValueError(f"Tipo de máscara inválido: {kind}")
 
         self.entry = entry
         self.kind = kind
         self.allow_empty = allow_empty
         self.on_change = on_change
-        self.max_digits = 8 if kind == "date" else 4
-        self.separator = "/" if kind == "date" else ":"
-        self.sep_positions = (2, 4) if kind == "date" else (2,)
+        if kind == "date":
+            self.max_digits = 8
+            self.separator = "/"
+            self.separators = ("/",)
+            self.sep_positions = (2, 4)
+        elif kind == "time":
+            self.max_digits = 4
+            self.separator = ":"
+            self.separators = (":",)
+            self.sep_positions = (2,)
+        else:
+            self.max_digits = 11
+            self.separator = "."
+            self.separators = (".", "-")
+            self.sep_positions = (3, 6, 9)
 
         # Salva estilo original de borda para restaurar quando válido
         try:
@@ -359,7 +416,7 @@ class MaskedEntryController:
                 if seen == digit_count:
                     pos = idx + 1
                     # Se logo após o dígito digitado há um separador automático, avança além dele
-                    if pos < len(formatted_text) and formatted_text[pos] == self.separator:
+                    if pos < len(formatted_text) and formatted_text[pos] in self.separators:
                         return pos + 1
                     return pos
         return len(formatted_text)
@@ -367,17 +424,23 @@ class MaskedEntryController:
     def _format_digits(self, digits: str, trailing_sep: bool = False) -> str:
         if self.kind == "date":
             return format_date_digits(digits, trailing_sep=trailing_sep)
-        return format_time_digits(digits, trailing_sep=trailing_sep)
+        if self.kind == "time":
+            return format_time_digits(digits, trailing_sep=trailing_sep)
+        return format_cpf_digits(digits, trailing_sep=trailing_sep)
 
     def _is_plausible_prefix(self, digits: str) -> bool:
         if self.kind == "date":
             return is_plausible_date_prefix(digits)
-        return is_plausible_time_prefix(digits)
+        if self.kind == "time":
+            return is_plausible_time_prefix(digits)
+        return len(digits) <= 11 and digits.isdigit()
 
     def _normalize_pasted(self, raw: str) -> str:
         if self.kind == "date":
             return normalize_pasted_date(raw)
-        return normalize_pasted_time(raw)
+        if self.kind == "time":
+            return normalize_pasted_time(raw)
+        return normalize_pasted_cpf(raw)
 
     def _on_key_press(self, event):
         keysym = getattr(event, "keysym", "") or ""
@@ -412,7 +475,7 @@ class MaskedEntryController:
                 formatted = self._format_digits(new_digits, trailing_sep=False)
                 new_cur = self._digit_index_to_cursor(len(prefix_digits), formatted)
                 # Não pular separador ao apagar se o cursor ficou exatamente antes dele
-                if new_cur > 0 and new_cur <= len(formatted) and formatted[new_cur - 1] == self.separator:
+                if new_cur > 0 and new_cur <= len(formatted) and formatted[new_cur - 1] in self.separators:
                     new_cur -= 1
                 self._set_text_and_cursor(formatted, new_cur)
                 return "break"
@@ -426,12 +489,12 @@ class MaskedEntryController:
                 self._set_text_and_cursor(self._format_digits(digits_after, trailing_sep=False), 0)
                 return "break"
 
-            # Remove exatamente 1 dígito real à esquerda (mesmo que o caractere anterior seja / ou :)
+            # Remove exatamente 1 dígito real à esquerda (mesmo que o caractere anterior seja separador)
             new_before = digits_before[:-1]
             new_digits = (new_before + digits_after)[: self.max_digits]
             formatted = self._format_digits(new_digits, trailing_sep=False)
             new_cur = self._digit_index_to_cursor(len(new_before), formatted)
-            if new_cur > 0 and new_cur <= len(formatted) and formatted[new_cur - 1] == self.separator:
+            if new_cur > 0 and new_cur <= len(formatted) and formatted[new_cur - 1] in self.separators:
                 new_cur -= 1
             self._set_text_and_cursor(formatted, new_cur)
             return "break"
@@ -444,7 +507,7 @@ class MaskedEntryController:
                 new_digits = (prefix_digits + suffix_digits)[: self.max_digits]
                 formatted = self._format_digits(new_digits, trailing_sep=False)
                 new_cur = self._digit_index_to_cursor(len(prefix_digits), formatted)
-                if new_cur > 0 and new_cur <= len(formatted) and formatted[new_cur - 1] == self.separator:
+                if new_cur > 0 and new_cur <= len(formatted) and formatted[new_cur - 1] in self.separators:
                     new_cur -= 1
                 self._set_text_and_cursor(formatted, new_cur)
                 return "break"
@@ -461,10 +524,10 @@ class MaskedEntryController:
             self._set_text_and_cursor(formatted, new_cur)
             return "break"
 
-        # --- Separador digitado manualmente (/ ou :) ---
-        if char == self.separator:
-            # Permite atalho natural: digitar "5/" -> "05/", "05/3/" -> "05/03/", "9:" -> "09:"
-            if not has_sel and sel_start == len(text):
+        # --- Separador digitado manualmente (/, :, . ou -) ---
+        if char in self.separators:
+            # Permite atalho natural para data/hora; para CPF apenas ignora sem duplicar separador
+            if self.kind != "cpf" and not has_sel and sel_start == len(text):
                 digits = extract_digits(text, self.max_digits)
                 if self.kind == "date":
                     if len(digits) == 1 and digits != "0":
@@ -479,7 +542,7 @@ class MaskedEntryController:
                             formatted = self._format_digits(padded, trailing_sep=True)
                             self._set_text_and_cursor(formatted, len(formatted))
                             return "break"
-                else:
+                elif self.kind == "time":
                     if len(digits) == 1:
                         padded = "0" + digits
                         if self._is_plausible_prefix(padded):
@@ -505,7 +568,7 @@ class MaskedEntryController:
                         inserted_digits = "0" + char
                     elif len(prefix_digits) == 2 and int(char) > 1:
                         inserted_digits = "0" + char
-                else:
+                elif self.kind == "time":
                     if len(prefix_digits) == 0 and int(char) > 2:
                         inserted_digits = "0" + char
 
@@ -618,11 +681,17 @@ class MaskedEntryController:
                 allow_empty=eff_allow_empty,
                 field_name=field_name or "Data",
             )
-        else:
+        elif self.kind == "time":
             ok, val, err = validate_hm_time_strict(
                 raw,
                 allow_empty=eff_allow_empty,
                 field_name=field_name or "Horário",
+            )
+        else:
+            ok, val, err = validate_cpf_strict(
+                raw,
+                allow_empty=eff_allow_empty,
+                field_name=field_name or "CPF",
             )
         self.set_error_state(not ok)
         return ok, val, err
@@ -637,12 +706,14 @@ class MaskedEntryController:
                 self.set_error_state(False)
                 return
 
-            full_len = 10 if self.kind == "date" else 5
+            full_len = 10 if self.kind == "date" else (5 if self.kind == "time" else 14)
             if len(raw) >= full_len or on_blur:
                 if self.kind == "date":
                     ok, _, _ = validate_br_date_strict(raw, allow_empty=True)
-                else:
+                elif self.kind == "time":
                     ok, _, _ = validate_hm_time_strict(raw, allow_empty=True)
+                else:
+                    ok, _, _ = validate_cpf_strict(raw, allow_empty=True)
                 self.set_error_state(not ok)
             else:
                 self.set_error_state(False)
@@ -668,5 +739,16 @@ def attach_time_mask(
 ) -> MaskedEntryController:
     """Aplica a máscara padronizada 00:00 (HH:MM) a um CTkEntry."""
     ctrl = MaskedEntryController(entry, kind="time", allow_empty=allow_empty, on_change=on_change)
+    entry._input_mask = ctrl
+    return ctrl
+
+
+def attach_cpf_mask(
+    entry: ctk.CTkEntry,
+    allow_empty: bool = False,
+    on_change: Optional[Callable[[str], None]] = None,
+) -> MaskedEntryController:
+    """Aplica a máscara padronizada 000.000.000-00 (CPF) a um CTkEntry."""
+    ctrl = MaskedEntryController(entry, kind="cpf", allow_empty=allow_empty, on_change=on_change)
     entry._input_mask = ctrl
     return ctrl

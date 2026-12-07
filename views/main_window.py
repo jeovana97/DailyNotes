@@ -1,6 +1,6 @@
 import os
 import tkinter as tk
-from typing import Optional
+from typing import Callable, Optional
 import customtkinter as ctk
 from PIL import Image
 
@@ -32,8 +32,191 @@ from views.components.dialogs import show_message, ask_confirmation
 from views.components.update_dialog import UpdateAvailableDialog
 from views.components.changelog_dialog import WhatsNewDialog
 from views.components.responsive_toolbar import WidgetTooltip
+from utils.input_masks import attach_cpf_mask
 from utils.syntax_highlighter import configure_syntax_tags
+from utils.validators import normalize_cpf, validate_cpf
 from utils.window_utils import center_window_on_primary_screen, get_display_monitors, center_modal_on_parent
+
+
+class RegisterCpfDialog(ctk.CTkToplevel):
+    """
+    Modal para que usuários já cadastrados informem e validem seu próprio CPF
+    no próximo acesso (ou a qualquer momento pelo perfil), habilitando a
+    recuperação de senha via CPF na tela de login.
+    """
+
+    def __init__(
+        self,
+        parent,
+        user: User,
+        auth_service: AuthenticationService,
+        wait: bool = True,
+        on_saved: Optional[Callable[[User], None]] = None,
+    ):
+        super().__init__(parent)
+        self.title("Cadastrar CPF para Recuperação de Senha")
+        self.geometry("450x375")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        self.user = user
+        self.auth_service = auth_service
+        self.on_saved = on_saved
+        self.updated_user: Optional[User] = None
+        center_modal_on_parent(self, parent, 450, 375)
+
+        self.container = ctk.CTkFrame(
+            self,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        self.container.pack(fill="both", expand=True, padx=15, pady=15)
+
+        self.lbl_title = ctk.CTkLabel(
+            self.container,
+            text="🪪 Cadastre seu CPF",
+            font=ctk.CTkFont(size=17, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+        )
+        self.lbl_title.pack(pady=(14, 4))
+
+        self.lbl_desc = ctk.CTkLabel(
+            self.container,
+            text=(
+                f"Olá, {user.full_name}! Sua conta (@{user.username}) ainda não possui um CPF vinculado.\n"
+                "Informe e confirme seu CPF para habilitar a recuperação de senha na tela de login."
+            ),
+            font=ctk.CTkFont(size=12),
+            text_color=config.COLORS["text_muted"],
+            wraplength=390,
+            justify="center",
+        )
+        self.lbl_desc.pack(fill="x", padx=20, pady=(0, 14))
+
+        ctk.CTkLabel(
+            self.container,
+            text="CPF:",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+            anchor="w",
+        ).pack(fill="x", padx=24, pady=(0, 3))
+
+        self.entry_cpf = ctk.CTkEntry(
+            self.container,
+            height=38,
+            placeholder_text="000.000.000-00",
+            font=ctk.CTkFont(size=14),
+            corner_radius=8,
+        )
+        self.entry_cpf.pack(fill="x", padx=24, pady=(0, 10))
+        self._cpf_mask = attach_cpf_mask(self.entry_cpf, allow_empty=False)
+        self.entry_cpf.bind("<Return>", lambda _e: self.entry_cpf_confirm.focus_set())
+
+        ctk.CTkLabel(
+            self.container,
+            text="Confirme seu CPF:",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+            anchor="w",
+        ).pack(fill="x", padx=24, pady=(0, 3))
+
+        self.entry_cpf_confirm = ctk.CTkEntry(
+            self.container,
+            height=38,
+            placeholder_text="Repita o CPF (000.000.000-00)",
+            font=ctk.CTkFont(size=14),
+            corner_radius=8,
+        )
+        self.entry_cpf_confirm.pack(fill="x", padx=24, pady=(0, 6))
+        self._cpf_confirm_mask = attach_cpf_mask(self.entry_cpf_confirm, allow_empty=False)
+        self.entry_cpf_confirm.bind("<Return>", lambda _e: self._on_save())
+
+        self.lbl_error = ctk.CTkLabel(
+            self.container,
+            text="",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=config.COLORS["danger"],
+            wraplength=390,
+            justify="center",
+        )
+        self.lbl_error.pack(fill="x", padx=20, pady=(2, 8))
+
+        btn_row = ctk.CTkFrame(self.container, fg_color="transparent")
+        btn_row.pack(side="bottom", fill="x", padx=24, pady=(0, 16))
+
+        self.btn_save = ctk.CTkButton(
+            btn_row,
+            text="💾 Validar e Salvar CPF",
+            height=38,
+            corner_radius=8,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            fg_color=config.COLORS["success"],
+            hover_color=config.COLORS["success_hover"],
+            text_color="#FFFFFF",
+            command=self._on_save,
+        )
+        self.btn_save.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self.btn_later = ctk.CTkButton(
+            btn_row,
+            text="Agora não",
+            width=105,
+            height=38,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["border_dark"],
+            text_color=config.COLORS["button_text"],
+            command=self.destroy,
+        )
+        self.btn_later.pack(side="right")
+
+        self.after(80, lambda: self.entry_cpf.focus_set() if self.winfo_exists() else None)
+        self.lift()
+        self.focus_force()
+        if wait:
+            self.wait_window(self)
+
+    def _on_save(self):
+        cpf = self.entry_cpf.get().strip()
+        cpf_conf = self.entry_cpf_confirm.get().strip()
+
+        ok_cpf, digits, msg_cpf = validate_cpf(cpf)
+        if not ok_cpf:
+            self._cpf_mask.set_error_state(True)
+            self.lbl_error.configure(text=msg_cpf, text_color=config.COLORS["danger"])
+            self.entry_cpf.focus_set()
+            return
+
+        if normalize_cpf(cpf_conf) != digits:
+            self._cpf_confirm_mask.set_error_state(True)
+            self.lbl_error.configure(
+                text="Os CPFs informados não coincidem. Verifique os dígitos.",
+                text_color=config.COLORS["danger"],
+            )
+            self.entry_cpf_confirm.focus_set()
+            return
+
+        updated, msg = self.auth_service.set_user_cpf(
+            user_id=self.user.id,
+            cpf=digits,
+            requester=self.user,
+        )
+        if not updated:
+            self.lbl_error.configure(text=msg, text_color=config.COLORS["danger"])
+            return
+
+        self.updated_user = updated
+        cb = self.on_saved
+        self.destroy()
+        if cb is not None:
+            try:
+                cb(updated)
+            except Exception:
+                pass
 
 
 class SelfPasswordChangeDialog(ctk.CTkToplevel):
@@ -337,6 +520,7 @@ class MainWindow(ctk.CTk):
         self._auto_backup_timer_id = None
         self._reminder_timer_id = None
         self._toast_poll_timer_id = None
+        self._cpf_prompt_job = None
         self._pending_toast_open: bool = False
         self._pending_schedule_open_id: Optional[int] = None
         self._update_checked = False
@@ -463,6 +647,12 @@ class MainWindow(ctk.CTk):
 
     def _show_login_screen(self):
         """Exibe a tela de login ou configuração inicial."""
+        if getattr(self, "_cpf_prompt_job", None) is not None:
+            try:
+                self.after_cancel(self._cpf_prompt_job)
+            except Exception:
+                pass
+            self._cpf_prompt_job = None
         self.current_user = None
         self.active_view = None
         self._clear_cached_diary_view()
@@ -474,11 +664,11 @@ class MainWindow(ctk.CTk):
         self.login_view = LoginView(
             self,
             auth_service=self.auth_service,
-            on_login_success=self._on_login_success,
+            on_login_success=lambda u: self._on_login_success(u, prompt_cpf=True),
         )
         self.login_view.pack(fill="both", expand=True)
 
-    def _on_login_success(self, user: User):
+    def _on_login_success(self, user: User, prompt_cpf: bool = False):
         """Invocado após autenticação com sucesso."""
         self.current_user = user
         user_theme = "light" if str(getattr(user, "theme_preference", "dark")).lower() == "light" else "dark"
@@ -501,6 +691,16 @@ class MainWindow(ctk.CTk):
                 self.active_view.open_schedule_by_id(sched_id)
         else:
             self.navigate_to("diary")
+
+        # Para usuários já cadastrados sem CPF, solicita preenchimento no acesso antes de habilitar recuperação
+        if getattr(self, "_cpf_prompt_job", None) is not None:
+            try:
+                self.after_cancel(self._cpf_prompt_job)
+            except Exception:
+                pass
+            self._cpf_prompt_job = None
+        if prompt_cpf and self.current_user and not self.current_user.has_cpf:
+            self._cpf_prompt_job = self.after(220, self._prompt_missing_cpf_if_needed)
 
     def _build_main_layout(self):
         """Monta a barra lateral de navegação e o container de conteúdo principal."""
@@ -629,7 +829,40 @@ class MainWindow(ctk.CTk):
             text_color=config.COLORS["text_muted"],
             anchor="w",
         )
-        self.lbl_role.pack(fill="x", padx=12, pady=(0, 8))
+        self.lbl_role.pack(fill="x", padx=12, pady=(0, 2))
+
+        cpf_status_text = (
+            f"🪪 CPF: {self.current_user.masked_cpf}"
+            if self.current_user.has_cpf
+            else "⚠️ CPF não cadastrado"
+        )
+        cpf_status_color = (
+            config.COLORS["text_muted"]
+            if self.current_user.has_cpf
+            else config.COLORS["warning"]
+        )
+        self.lbl_cpf_status = ctk.CTkLabel(
+            self.user_card,
+            text=cpf_status_text,
+            font=ctk.CTkFont(size=10, weight="bold" if not self.current_user.has_cpf else "normal"),
+            text_color=cpf_status_color,
+            anchor="w",
+        )
+        self.lbl_cpf_status.pack(fill="x", padx=12, pady=(0, 6))
+
+        self.btn_register_cpf = ctk.CTkButton(
+            self.user_card,
+            text="🪪 Cadastrar CPF",
+            height=26,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=config.COLORS["warning"],
+            hover_color=config.COLORS["warning_hover"],
+            text_color="#FFFFFF",
+            command=self._open_register_cpf_dialog,
+        )
+        if not self.current_user.has_cpf:
+            self.btn_register_cpf.pack(fill="x", padx=10, pady=(0, 6))
 
         # Botões de perfil (Trocar senha e Sair)
         self.user_actions = ctk.CTkFrame(self.user_card, fg_color="transparent")
@@ -675,6 +908,7 @@ class MainWindow(ctk.CTk):
         self.btn_switch_user.pack(fill="x", padx=10, pady=(0, 10))
 
         self._sidebar_tooltips.extend([
+            WidgetTooltip(self.btn_register_cpf, "Cadastrar CPF para habilitar a recuperação de senha"),
             WidgetTooltip(self.btn_pass, "Alterar Minha Senha"),
             WidgetTooltip(self.btn_logout, "Sair do Sistema"),
             WidgetTooltip(self.btn_switch_user, "Trocar Usuário"),
@@ -834,11 +1068,18 @@ class MainWindow(ctk.CTk):
             self.btn_toggle_sidebar.pack(side="right", padx=(2, 0))
 
         # Card do usuário
+        has_cpf = bool(self.current_user and self.current_user.has_cpf)
         if collapsed:
             self.lbl_user_name.pack_forget()
             self.lbl_role.pack_forget()
+            self.lbl_cpf_status.pack_forget()
+            self.btn_register_cpf.pack_forget()
             self.user_actions.pack_forget()
             self.btn_switch_user.pack_forget()
+
+            if not has_cpf:
+                self.btn_register_cpf.configure(text="🪪", width=44)
+                self.btn_register_cpf.pack(padx=4, pady=(6, 2))
 
             self.btn_pass.pack_forget()
             self.btn_logout.pack_forget()
@@ -853,11 +1094,17 @@ class MainWindow(ctk.CTk):
         else:
             self.lbl_user_name.pack_forget()
             self.lbl_role.pack_forget()
+            self.lbl_cpf_status.pack_forget()
+            self.btn_register_cpf.pack_forget()
             self.user_actions.pack_forget()
             self.btn_switch_user.pack_forget()
 
             self.lbl_user_name.pack(fill="x", padx=12, pady=(10, 2))
-            self.lbl_role.pack(fill="x", padx=12, pady=(0, 8))
+            self.lbl_role.pack(fill="x", padx=12, pady=(0, 2))
+            self.lbl_cpf_status.pack(fill="x", padx=12, pady=(0, 6))
+            if not has_cpf:
+                self.btn_register_cpf.configure(text="🪪 Cadastrar CPF", width=180)
+                self.btn_register_cpf.pack(fill="x", padx=10, pady=(0, 6))
 
             self.btn_pass.pack_forget()
             self.btn_logout.pack_forget()
@@ -942,6 +1189,65 @@ class MainWindow(ctk.CTk):
             except Exception:
                 pass
 
+    def _prompt_missing_cpf_if_needed(self, force: bool = False):
+        """Solicita o cadastro de CPF no acesso de usuários existentes que ainda não possuem CPF."""
+        self._cpf_prompt_job = None
+        try:
+            if not self.winfo_exists() or not self.current_user or self.current_user.has_cpf:
+                return
+            if not force and not self.winfo_ismapped():
+                return
+        except Exception:
+            return
+        self._open_register_cpf_dialog(wait=False)
+
+    def _on_cpf_registered(self, updated_user: User, show_confirmation: bool = True):
+        """Callback chamado após o usuário cadastrar e validar seu CPF."""
+        self.current_user = updated_user
+        self._refresh_user_cpf_ui()
+        if show_confirmation:
+            show_message(
+                self,
+                "CPF Cadastrado",
+                "Seu CPF foi validado e vinculado à sua conta!\n\n"
+                "A opção 'Esqueci minha senha' na tela de login agora está habilitada para você.",
+                kind="success",
+            )
+
+    def _open_register_cpf_dialog(self, wait: bool = False):
+        """Abre o modal para o usuário logado cadastrar e validar seu CPF."""
+        if not self.current_user:
+            return
+        self._active_cpf_dialog = RegisterCpfDialog(
+            self,
+            self.current_user,
+            self.auth_service,
+            wait=wait,
+            on_saved=self._on_cpf_registered,
+        )
+
+    def _refresh_user_cpf_ui(self):
+        """Atualiza o status visual de CPF no card do usuário na barra lateral."""
+        if not self.current_user:
+            return
+        try:
+            if hasattr(self, "lbl_cpf_status") and self.lbl_cpf_status.winfo_exists():
+                if self.current_user.has_cpf:
+                    self.lbl_cpf_status.configure(
+                        text=f"🪪 CPF: {self.current_user.masked_cpf}",
+                        font=ctk.CTkFont(size=10, weight="normal"),
+                        text_color=config.COLORS["text_muted"],
+                    )
+                else:
+                    self.lbl_cpf_status.configure(
+                        text="⚠️ CPF não cadastrado",
+                        font=ctk.CTkFont(size=10, weight="bold"),
+                        text_color=config.COLORS["warning"],
+                    )
+            self._apply_sidebar_mode()
+        except Exception:
+            pass
+
     def _open_change_password_dialog(self):
         SelfPasswordChangeDialog(self, self.current_user.id, self.auth_service)
 
@@ -955,7 +1261,7 @@ class MainWindow(ctk.CTk):
 
         diag = SwitchUserDialog(self, self.current_user, self.auth_service)
         if diag.selected_user is not None:
-            self._on_login_success(diag.selected_user)
+            self._on_login_success(diag.selected_user, prompt_cpf=True)
 
     def _handle_logout(self):
         """Verifica alterações não salvas antes de efetuar logout."""
@@ -992,6 +1298,12 @@ class MainWindow(ctk.CTk):
             except Exception:
                 pass
             self._toast_poll_timer_id = None
+        if getattr(self, "_cpf_prompt_job", None) is not None:
+            try:
+                self.after_cancel(self._cpf_prompt_job)
+            except Exception:
+                pass
+            self._cpf_prompt_job = None
         self.destroy()
 
     def _schedule_reminder_check(self, delay_ms: int = 25000):

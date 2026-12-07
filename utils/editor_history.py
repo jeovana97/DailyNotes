@@ -296,6 +296,10 @@ class EditorHistoryManager:
             if snap.text:
                 self.tb.insert("1.0", snap.text)
 
+            rich_text = self._get_rich_text()
+            if rich_text is not None:
+                rich_text.load(snap.formatting_json)
+
             clear_syntax_tags(self.tb, "1.0", "end")
             if snap.syntax_tag_ranges:
                 configure_syntax_tags(self.tb)
@@ -305,10 +309,6 @@ class EditorHistoryManager:
                             self.tb.tag_add(tag_name, *flat_ranges)
                         except Exception:
                             pass
-
-            rich_text = self._get_rich_text()
-            if rich_text is not None:
-                rich_text.load(snap.formatting_json)
 
             try:
                 self.tb.tag_remove("sel", "1.0", "end")

@@ -3,6 +3,7 @@ import logging
 from typing import Optional, List, Dict, Tuple, Set
 from database.connection import get_connection, get_db
 from models.note import NoteFolder, NoteItem
+from services.image_service import ImageService, extract_image_specs_from_formatting
 from utils.date_utils import get_current_timestamp
 from utils.text_utils import normalize_text
 
@@ -325,7 +326,8 @@ class NoteService:
 
     def delete_folder(self, user_id: int, folder_id: int) -> bool:
         """
-        Exclui uma pasta e, em cascata (ON DELETE CASCADE), todas as suas subpastas e notas.
+        Exclui uma pasta e, em cascata (ON DELETE CASCADE), todas as suas subpastas e notas,
+        limpando com segurança apenas as imagens que ficarem sem vínculo em nenhuma outra nota.
         """
         with get_db(self.db_path) as conn:
             cursor = conn.cursor()
@@ -333,7 +335,14 @@ class NoteService:
                 "DELETE FROM note_folders WHERE id = ? AND user_id = ?",
                 (folder_id, user_id),
             )
-            return cursor.rowcount > 0
+            deleted = cursor.rowcount > 0
+
+        if deleted:
+            try:
+                ImageService(db_path=self.db_path).cleanup_unlinked_images()
+            except Exception as e:
+                logger.warning("Aviso ao limpar imagens órfãs após excluir pasta: %s", e)
+        return deleted
 
     def get_folder_path_map(self, user_id: int) -> Dict[int, str]:
         """
@@ -629,6 +638,15 @@ class NoteService:
         saved = self.get_note(user_id, target_id)
         if not saved:
             raise RuntimeError("Falha ao recuperar a nota após salvamento.")
+
+        # Sincroniza vínculos das imagens referenciadas nesta nota
+        try:
+            img_svc = ImageService(db_path=self.db_path)
+            img_specs = extract_image_specs_from_formatting(saved.formatting_json)
+            img_svc.sync_owner_images("note", saved.id, img_specs)
+        except Exception as e:
+            logger.warning("Aviso ao sincronizar imagens da nota: %s", e)
+
         return saved
 
     def move_note(self, user_id: int, note_id: int, target_folder_id: Optional[int]) -> NoteItem:
@@ -646,14 +664,21 @@ class NoteService:
         )
 
     def delete_note(self, user_id: int, note_id: int) -> bool:
-        """Exclui uma nota salva."""
+        """Exclui uma nota salva e limpa com segurança imagens sem vínculo restante."""
         with get_db(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute(
                 "DELETE FROM notes WHERE id = ? AND user_id = ?",
                 (note_id, user_id),
             )
-            return cursor.rowcount > 0
+            deleted = cursor.rowcount > 0
+
+        if deleted:
+            try:
+                ImageService(db_path=self.db_path).cleanup_unlinked_images()
+            except Exception as e:
+                logger.warning("Aviso ao limpar imagens órfãs após excluir nota: %s", e)
+        return deleted
 
     def export_note_to_txt(self, note: NoteItem, target_file_path: str, folder_path: str = "") -> Tuple[bool, str]:
         """Exporta uma nota para arquivo TXT em UTF-8."""

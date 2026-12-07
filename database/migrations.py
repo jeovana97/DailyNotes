@@ -4,6 +4,8 @@ from typing import Optional
 from .connection import get_connection
 from .schema import (
     CREATE_USERS_TABLE,
+    CREATE_USERS_INDEXES,
+    CREATE_PASSWORD_RECOVERY_ATTEMPTS_TABLE,
     CREATE_DIARIES_TABLE,
     CREATE_DIARIES_INDEXES,
     CREATE_DIARIES_FTS,
@@ -25,6 +27,10 @@ from .schema import (
     CREATE_HISTORICO_TAREFAS_TABLE,
     CREATE_LEMBRETES_TAREFAS_TABLE,
     CREATE_TAREFAS_INDEXES,
+    CREATE_NOTE_IMAGES_TABLE,
+    CREATE_NOTE_IMAGE_LINKS_TABLE,
+    CREATE_NOTE_IMAGES_INDEXES,
+    CREATE_NOTE_IMAGES_TRIGGERS,
 )
 from utils.text_utils import normalize_text
 
@@ -179,6 +185,7 @@ def init_db(db_path: Optional[str] = None) -> None:
         with conn:
             # 1. Criação das tabelas principais
             conn.execute(CREATE_USERS_TABLE)
+            conn.execute(CREATE_PASSWORD_RECOVERY_ATTEMPTS_TABLE)
             conn.execute(CREATE_DIARIES_TABLE)
             conn.execute(CREATE_NOTE_FOLDERS_TABLE)
             conn.execute(CREATE_NOTES_TABLE)
@@ -190,14 +197,23 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute(CREATE_TAREFAS_TABLE)
             conn.execute(CREATE_HISTORICO_TAREFAS_TABLE)
             conn.execute(CREATE_LEMBRETES_TAREFAS_TABLE)
+            conn.execute(CREATE_NOTE_IMAGES_TABLE)
+            conn.execute(CREATE_NOTE_IMAGE_LINKS_TABLE)
 
-            # Migração incremental: garante coluna theme_preference em bancos já existentes
+            # Migração incremental: garante colunas theme_preference e CPF seguro em bancos já existentes
+            # Importante: NÃO atribui CPF automaticamente a usuários legados (permanece NULL até preenchimento)
             cursor = conn.execute("PRAGMA table_info(users)")
             user_cols = {row["name"] for row in cursor.fetchall()}
             if "theme_preference" not in user_cols:
                 conn.execute(
                     "ALTER TABLE users ADD COLUMN theme_preference TEXT NOT NULL DEFAULT 'dark'"
                 )
+            if "cpf_hash" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN cpf_hash TEXT DEFAULT NULL")
+            if "cpf_lookup_digest" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN cpf_lookup_digest TEXT DEFAULT NULL")
+            if "cpf_last2" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN cpf_last2 TEXT NOT NULL DEFAULT ''")
 
             # Migração incremental: garante coluna retention_days em backup_settings
             cursor = conn.execute("PRAGMA table_info(backup_settings)")
@@ -251,6 +267,11 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("DROP INDEX IF EXISTS idx_diaries_content_norm")
 
             # 2. Criação dos índices
+            for statement in CREATE_USERS_INDEXES.strip().split(";"):
+                stmt = statement.strip()
+                if stmt:
+                    conn.execute(stmt)
+
             for statement in CREATE_DIARIES_INDEXES.strip().split(";"):
                 stmt = statement.strip()
                 if stmt:
@@ -270,6 +291,13 @@ def init_db(db_path: Optional[str] = None) -> None:
                 stmt = statement.strip()
                 if stmt:
                     conn.execute(stmt)
+
+            for statement in CREATE_NOTE_IMAGES_INDEXES.strip().split(";"):
+                stmt = statement.strip()
+                if stmt:
+                    conn.execute(stmt)
+
+            conn.executescript(CREATE_NOTE_IMAGES_TRIGGERS)
 
             # Migração segura dos agendamentos existentes (tabela schedules) para o novo Gerenciador de Tarefas
             _migrate_legacy_schedules_to_tasks(conn)

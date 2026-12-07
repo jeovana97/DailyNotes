@@ -2,6 +2,7 @@ import logging
 from typing import Optional, Set, List, Tuple
 from database.connection import get_connection, get_db
 from models.diary import DiaryEntry
+from services.image_service import ImageService, extract_image_specs_from_formatting
 from utils.date_utils import get_current_timestamp, is_valid_iso_date
 from utils.text_utils import normalize_text
 
@@ -106,12 +107,21 @@ class DiaryService:
         saved = self.get_entry_by_date(user_id, entry_date)
         if not saved:
             raise RuntimeError("Falha ao recuperar a anotação após salvamento.")
+
+        # Sincroniza vínculos das imagens referenciadas nesta anotação do diário
+        try:
+            img_svc = ImageService(db_path=self.db_path)
+            img_specs = extract_image_specs_from_formatting(saved.formatting_json)
+            img_svc.sync_owner_images("diary", saved.id, img_specs)
+        except Exception as e:
+            logger.warning("Aviso ao sincronizar imagens do diário: %s", e)
+
         return saved
 
     def get_dates_with_notes(self, user_id: int, year: int, month: int) -> Set[str]:
         """
         Retorna o conjunto de datas (formato 'YYYY-MM-DD') que possuem anotações não vazias
-        para o usuário no ano e mês especificados.
+        (texto ou imagens) para o usuário no ano e mês especificados.
         """
         month_prefix = f"{year:04d}-{month:02d}-%"
         conn = get_connection(self.db_path)
@@ -121,7 +131,8 @@ class DiaryService:
                 """
                 SELECT entry_date
                 FROM diaries
-                WHERE user_id = ? AND entry_date LIKE ? AND TRIM(content) != ''
+                WHERE user_id = ? AND entry_date LIKE ?
+                  AND (TRIM(content) != '' OR formatting_json LIKE '%"images":%')
                 """,
                 (user_id, month_prefix),
             )
@@ -142,7 +153,8 @@ class DiaryService:
                 SELECT d.*, u.full_name, u.username
                 FROM diaries d
                 JOIN users u ON d.user_id = u.id
-                WHERE d.user_id = ? AND d.entry_date LIKE ? AND TRIM(d.content) != ''
+                WHERE d.user_id = ? AND d.entry_date LIKE ?
+                  AND (TRIM(d.content) != '' OR d.formatting_json LIKE '%"images":%')
                 ORDER BY d.entry_date DESC
                 """,
                 (user_id, month_prefix),
@@ -164,7 +176,8 @@ class DiaryService:
                 """
                 SELECT entry_date
                 FROM diaries
-                WHERE user_id = ? AND entry_date < ? AND TRIM(content) != ''
+                WHERE user_id = ? AND entry_date < ?
+                  AND (TRIM(content) != '' OR formatting_json LIKE '%"images":%')
                 ORDER BY entry_date DESC LIMIT 1
                 """,
                 (user_id, current_date),
@@ -177,7 +190,8 @@ class DiaryService:
                 """
                 SELECT entry_date
                 FROM diaries
-                WHERE user_id = ? AND entry_date > ? AND TRIM(content) != ''
+                WHERE user_id = ? AND entry_date > ?
+                  AND (TRIM(content) != '' OR formatting_json LIKE '%"images":%')
                 ORDER BY entry_date ASC LIMIT 1
                 """,
                 (user_id, current_date),
@@ -190,8 +204,15 @@ class DiaryService:
             conn.close()
 
     def delete_entry(self, user_id: int, entry_date: str) -> bool:
-        """Exclui a anotação para a data especificada."""
+        """Exclui a anotação para a data especificada e limpa imagens sem vínculo restante."""
         with get_db(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM diaries WHERE user_id = ? AND entry_date = ?", (user_id, entry_date))
-            return cursor.rowcount > 0
+            deleted = cursor.rowcount > 0
+
+        if deleted:
+            try:
+                ImageService(db_path=self.db_path).cleanup_unlinked_images()
+            except Exception as e:
+                logger.warning("Aviso ao limpar imagens órfãs após excluir diário: %s", e)
+        return deleted

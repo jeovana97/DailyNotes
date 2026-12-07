@@ -757,12 +757,19 @@ proc {w} {{cmd args}} {{
             pass
 
         self._apply_base_font()
+        img_mgr = getattr(self.ctk_textbox, "_image_manager", None)
+        if img_mgr is not None:
+            try:
+                img_mgr.clear(release_pending=False)
+            except Exception:
+                pass
         self.sync_toolbar_state()
 
     def serialize(self) -> str:
         """
-        Exporta a formatação atual (fonte base, tamanho base e intervalos formatados)
-        como string JSON compacta. Retorna '' se não houver formatação customizada.
+        Exporta a formatação atual (fonte base, tamanho base, intervalos formatados e
+        referências posicionais de imagens inline) como string JSON compacta.
+        Retorna '' se não houver formatação nem imagens.
         """
         spans: List[Dict[str, str]] = []
         try:
@@ -793,22 +800,33 @@ proc {w} {{cmd args}} {{
         except Exception:
             pass
 
+        images: List[Dict[str, str]] = []
+        img_mgr = getattr(self.ctk_textbox, "_image_manager", None)
+        if img_mgr is not None:
+            try:
+                images = img_mgr.serialize_images()
+            except Exception:
+                images = []
+
         if (
             self.base_family == self.default_family
             and self.base_size == self.default_size
             and not spans
+            and not images
         ):
             return ""
 
-        payload = {
+        payload: Dict[str, Any] = {
             "font_family": self.base_family,
             "font_size": int(self.base_size),
             "spans": spans,
         }
+        if images:
+            payload["images"] = images
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
     def load(self, formatting_json: Optional[str]):
-        """Restaura a formatação rica salva em JSON sobre o texto já carregado no editor."""
+        """Restaura a formatação rica e imagens inline salvas em JSON sobre o texto já carregado no editor."""
         self._suppress_sync = True
         try:
             self.base_family = self.default_family
@@ -825,12 +843,18 @@ proc {w} {{cmd args}} {{
                 ):
                     self.tb.tag_remove(tag, "1.0", "end")
 
+            img_mgr = getattr(self.ctk_textbox, "_image_manager", None)
+
             if not formatting_json or not str(formatting_json).strip():
+                if img_mgr is not None:
+                    img_mgr.clear(release_pending=False)
                 self._apply_base_font()
                 return
 
             data = json.loads(formatting_json)
             if not isinstance(data, dict):
+                if img_mgr is not None:
+                    img_mgr.clear(release_pending=False)
                 self._apply_base_font()
                 return
 
@@ -846,6 +870,14 @@ proc {w} {{cmd args}} {{
                     pass
 
             self._apply_base_font()
+
+            # Restaura imagens inline ANTES de aplicar spans de formatação para manter colunas exatas
+            if img_mgr is not None:
+                raw_images = data.get("images")
+                if isinstance(raw_images, list) and raw_images:
+                    img_mgr.load_images(raw_images)
+                else:
+                    img_mgr.clear(release_pending=False)
 
             # Agrupa spans por tag para aplicar em lote (muito mais rápido em documentos grandes)
             batches: Dict[str, List[str]] = {}

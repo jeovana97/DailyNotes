@@ -1,15 +1,25 @@
 import os
 import re
 import csv
+import json
 import shutil
 import sqlite3
 import logging
 import datetime
-from typing import List, Dict, Any, Tuple, Optional
+import threading
+from typing import List, Dict, Any, Tuple, Optional, Set
 import config
 from database.connection import get_connection
 from database.schema import CREATE_BACKUP_SETTINGS_TABLE
 from models.diary import DiaryEntry
+from services.image_service import (
+    ImageService,
+    compute_sha256_file,
+    extract_image_paths_from_formatting,
+    normalize_relative_image_path,
+    relative_path_to_subpath,
+    resolve_images_dir,
+)
 from utils.date_utils import format_date_br, get_current_timestamp, get_today_iso
 
 logger = logging.getLogger(__name__)
@@ -27,9 +37,13 @@ WEEKDAY_NAMES_PT = [
 
 class BackupService:
     DEFAULT_RETENTION_DAYS = 7
+    MANIFEST_FILENAME = ".backup_manifest.json"
 
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(self, db_path: Optional[str] = None, images_dir: Optional[str] = None):
         self.db_path = db_path or config.DB_PATH
+        self.images_dir = resolve_images_dir(self.db_path, images_dir=images_dir)
+        self.last_backup_stats: Dict[str, Any] = {}
+        self.last_restore_stats: Dict[str, Any] = {}
         self._ensure_settings_table()
 
     def _ensure_settings_table(self) -> None:
@@ -420,58 +434,366 @@ class BackupService:
         logger.info("Backup automático gerado com sucesso em: %s", dest_file_path)
         return True, dest_file_path
 
+    # ==========================================================================
+    # Auxiliares de Backup Incremental e Restauração Segura de Imagens
+    # ==========================================================================
+
+    @staticmethod
+    def _collect_snapshot_image_paths(sqlite_file_path: str) -> Set[str]:
+        """
+        Extrai diretamente de um arquivo SQLite (snapshot ou backup) todos os caminhos
+        relativos de imagens vinculadas às notas/diários, garantindo consistência exata
+        entre o estado do banco e o conjunto de arquivos de imagem.
+        """
+        refs: Set[str] = set()
+        conn = sqlite3.connect(sqlite_file_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            tables = {
+                r["name"]
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "note_images" in tables and "note_image_links" in tables:
+                rows = conn.execute(
+                    """
+                    SELECT DISTINCT ni.relative_path
+                    FROM note_images ni
+                    JOIN note_image_links l ON l.image_id = ni.id
+                    """
+                ).fetchall()
+                for row in rows:
+                    norm = normalize_relative_image_path(row["relative_path"])
+                    if norm:
+                        refs.add(norm)
+
+            for tbl in ("diaries", "notes"):
+                if tbl not in tables:
+                    continue
+                cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "formatting_json" not in cols:
+                    continue
+                rows = conn.execute(
+                    f"SELECT formatting_json FROM {tbl} WHERE formatting_json LIKE '%\"images\"%'"
+                ).fetchall()
+                for row in rows:
+                    for rel in extract_image_paths_from_formatting(row["formatting_json"]):
+                        refs.add(rel)
+        finally:
+            conn.close()
+        return refs
+
+    @staticmethod
+    def _resolve_under_dir(base_dir: str, rel_posix_path: str) -> Optional[str]:
+        sub = relative_path_to_subpath(rel_posix_path)
+        if not sub:
+            return None
+        base_abs = os.path.abspath(base_dir)
+        target = os.path.abspath(os.path.join(base_abs, *sub.split("/")))
+        try:
+            if os.path.commonpath([base_abs, target]) != base_abs:
+                return None
+        except ValueError:
+            return None
+        return target
+
+    @staticmethod
+    def _copy_file_atomic(src_abs: str, dest_abs: str) -> None:
+        """Copia um arquivo preservando metadados (mtime) via gravação atômica (.tmp -> replace)."""
+        os.makedirs(os.path.dirname(dest_abs), exist_ok=True)
+        tmp_path = f"{dest_abs}.tmp.{os.getpid()}.{threading.get_ident()}"
+        try:
+            shutil.copy2(src_abs, tmp_path)
+            os.replace(tmp_path, dest_abs)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+
+    def _load_backup_manifest(self, backup_images_dir: str) -> Dict[str, Dict[str, Any]]:
+        manifest_path = os.path.join(backup_images_dir, self.MANIFEST_FILENAME)
+        if not os.path.isfile(manifest_path):
+            return {}
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            files = data.get("files") if isinstance(data, dict) else None
+            return files if isinstance(files, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_backup_manifest(
+        self,
+        backup_images_dir: str,
+        backup_db_filename: str,
+        files_meta: Dict[str, Dict[str, Any]],
+    ) -> None:
+        os.makedirs(backup_images_dir, exist_ok=True)
+        manifest_path = os.path.join(backup_images_dir, self.MANIFEST_FILENAME)
+        tmp_path = f"{manifest_path}.tmp.{os.getpid()}.{threading.get_ident()}"
+        payload = {
+            "version": 1,
+            "completed": True,
+            "backup_file": backup_db_filename,
+            "updated_at": get_current_timestamp(),
+            "files": files_meta,
+        }
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, manifest_path)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+
+    def _stage_incremental_images(
+        self,
+        snapshot_refs: Set[str],
+        backup_images_dir: str,
+    ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, int]]:
+        """
+        FASE 2 (somente aditiva/atualização): copia para `backup_images_dir` apenas as imagens
+        novas ou modificadas presentes no snapshot, sem apagar nenhum arquivo antigo no destino.
+        Preserva integralmente a estrutura relativa de pastas (YYYY/MM/<arquivo>).
+        """
+        prev_manifest = self._load_backup_manifest(backup_images_dir)
+        new_manifest_files: Dict[str, Dict[str, Any]] = {}
+        stats = {
+            "copied_new": 0,
+            "copied_modified": 0,
+            "skipped_unchanged": 0,
+            "removed_deleted": 0,
+            "total_images": 0,
+        }
+
+        if snapshot_refs:
+            os.makedirs(backup_images_dir, exist_ok=True)
+
+        for rel_path in sorted(snapshot_refs):
+            src_abs = self._resolve_under_dir(self.images_dir, rel_path)
+            dest_abs = self._resolve_under_dir(backup_images_dir, rel_path)
+            if not src_abs or not dest_abs or not os.path.isfile(src_abs):
+                logger.warning("Imagem referenciada no banco não encontrada na origem: %s", rel_path)
+                continue
+
+            src_stat = os.stat(src_abs)
+            src_size = int(src_stat.st_size)
+            src_mtime_ns = int(src_stat.st_mtime_ns)
+            subpath = relative_path_to_subpath(rel_path)
+
+            if not os.path.isfile(dest_abs):
+                # Nova imagem -> copia atomicamente
+                self._copy_file_atomic(src_abs, dest_abs)
+                sha256 = compute_sha256_file(dest_abs)
+                stats["copied_new"] += 1
+            else:
+                dest_stat = os.stat(dest_abs)
+                dest_size = int(dest_stat.st_size)
+                dest_mtime_ns = int(dest_stat.st_mtime_ns)
+                prev_entry = prev_manifest.get(subpath) if isinstance(prev_manifest, dict) else None
+
+                unchanged = False
+                sha256 = ""
+                if src_size == dest_size:
+                    if (
+                        isinstance(prev_entry, dict)
+                        and prev_entry.get("size") == src_size
+                        and prev_entry.get("mtime_ns") == src_mtime_ns
+                        and dest_mtime_ns == src_mtime_ns
+                        and prev_entry.get("sha256")
+                    ):
+                        # Caminho rápido O(1): tamanho e mtime batem exatamente com o manifesto anterior
+                        unchanged = True
+                        sha256 = str(prev_entry["sha256"])
+                    else:
+                        # Verifica conteúdo real via SHA-256 para evitar cópia desnecessária
+                        src_hash = compute_sha256_file(src_abs)
+                        dest_hash = compute_sha256_file(dest_abs)
+                        if src_hash == dest_hash:
+                            unchanged = True
+                            sha256 = src_hash
+                        else:
+                            sha256 = src_hash
+
+                if unchanged:
+                    stats["skipped_unchanged"] += 1
+                else:
+                    self._copy_file_atomic(src_abs, dest_abs)
+                    sha256 = compute_sha256_file(dest_abs)
+                    stats["copied_modified"] += 1
+
+            # Atualiza stat final do destino para consistência no manifesto
+            final_dest_stat = os.stat(dest_abs)
+            new_manifest_files[subpath] = {
+                "relative_path": rel_path,
+                "size": int(final_dest_stat.st_size),
+                "mtime_ns": int(final_dest_stat.st_mtime_ns),
+                "sha256": sha256,
+            }
+            stats["total_images"] += 1
+
+        return new_manifest_files, stats
+
+    def _verify_staged_backup_images(
+        self,
+        expected_manifest_files: Dict[str, Dict[str, Any]],
+        backup_images_dir: str,
+    ) -> None:
+        """Verifica que todas as imagens esperadas estão presentes e íntegras antes de podar obsoletas."""
+        for subpath, meta in expected_manifest_files.items():
+            rel_path = meta.get("relative_path") or f"{config.IMAGES_DIR_NAME}/{subpath}"
+            dest_abs = self._resolve_under_dir(backup_images_dir, rel_path)
+            if not dest_abs or not os.path.isfile(dest_abs):
+                raise IOError(f"Verificação do backup falhou: imagem ausente no destino ({rel_path}).")
+            if os.path.getsize(dest_abs) != int(meta.get("size", -1)):
+                raise IOError(f"Verificação do backup falhou: tamanho divergente no destino ({rel_path}).")
+
+    def _prune_deleted_backup_images(
+        self,
+        expected_subpaths: Set[str],
+        backup_images_dir: str,
+    ) -> int:
+        """
+        FASE 4 (executada SOMENTE após o backup do SQLite e das novas imagens estar 100% concluído
+        e validado): remove da pasta de backup as imagens excluídas do aplicativo e pastas vazias.
+        """
+        if not os.path.isdir(backup_images_dir):
+            return 0
+
+        removed = 0
+        base_abs = os.path.abspath(backup_images_dir)
+        for root, _dirs, files in os.walk(base_abs):
+            for fname in files:
+                if fname == self.MANIFEST_FILENAME or ".tmp." in fname:
+                    continue
+                full_path = os.path.join(root, fname)
+                sub = os.path.relpath(full_path, base_abs).replace("\\", "/")
+                if sub not in expected_subpaths:
+                    try:
+                        os.remove(full_path)
+                        removed += 1
+                    except Exception as e:
+                        logger.warning("Não foi possível remover imagem excluída do backup %s: %s", full_path, e)
+
+        ImageService._remove_empty_subdirs(base_abs)
+        return removed
+
     def create_database_backup(self, destination_file_path: str) -> Tuple[bool, str]:
         """
         Gera uma cópia de segurança (backup) consistente do banco de dados SQLite
-        utilizando a API nativa de backup do SQLite (conn.backup), evitando inconsistências
-        mesmo que haja leituras ou escritas simultâneas.
+        e executa o backup incremental sincronizado da pasta `images/` em duas fases:
+        1. Snapshot consistente do SQLite em arquivo temporário (.tmp);
+        2. Cópia incremental (somente imagens novas ou modificadas, preservando estrutura de pastas);
+        3. Verificação de integridade + promoção atômica do .db e gravação do manifesto;
+        4. Remoção segura de imagens excluídas do backup SOMENTE após conclusão bem-sucedida.
         """
         if not destination_file_path:
             return False, "Caminho de destino do backup não informado."
 
+        dest_abs = os.path.abspath(destination_file_path)
+        dest_dir = os.path.dirname(dest_abs)
+        backup_images_dir = os.path.join(dest_dir, config.IMAGES_DIR_NAME)
+        tmp_db_path = f"{dest_abs}.tmp.{os.getpid()}.{threading.get_ident()}"
+
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(destination_file_path)), exist_ok=True)
+            os.makedirs(dest_dir, exist_ok=True)
 
+            # FASE 1: Snapshot consistente do SQLite em arquivo temporário
             source_conn = get_connection(self.db_path)
-            dest_conn = sqlite3.connect(destination_file_path)
-
+            dest_conn = sqlite3.connect(tmp_db_path)
             try:
-                # Realiza o backup atômico
                 source_conn.backup(dest_conn)
             finally:
                 dest_conn.close()
                 source_conn.close()
 
+            # Coleta as referências de imagens diretamente do snapshot do banco (consistência exata)
+            snapshot_refs = self._collect_snapshot_image_paths(tmp_db_path)
+
+            # FASE 2: Cópia incremental das imagens (apenas novas ou modificadas; nada é apagado ainda)
+            new_manifest_files, img_stats = self._stage_incremental_images(
+                snapshot_refs=snapshot_refs,
+                backup_images_dir=backup_images_dir,
+            )
+
+            # FASE 3: Verificação das imagens copiadas + commit atômico do .db e manifesto
+            self._verify_staged_backup_images(new_manifest_files, backup_images_dir)
+            os.replace(tmp_db_path, dest_abs)
+
+            if new_manifest_files or os.path.isdir(backup_images_dir):
+                self._write_backup_manifest(
+                    backup_images_dir=backup_images_dir,
+                    backup_db_filename=os.path.basename(dest_abs),
+                    files_meta=new_manifest_files,
+                )
+
+            # FASE 4: Poda segura de imagens excluídas do aplicativo (somente pós-commit confirmado!)
+            removed_deleted = self._prune_deleted_backup_images(
+                expected_subpaths=set(new_manifest_files.keys()),
+                backup_images_dir=backup_images_dir,
+            )
+            img_stats["removed_deleted"] = removed_deleted
+            img_stats["images_dir"] = backup_images_dir
+            self.last_backup_stats = dict(img_stats)
+
             # Se for um arquivo gerenciado (backup_diario*.db), aplica a retenção de 7 dias na pasta
-            dest_abs = os.path.abspath(destination_file_path)
             if self._is_managed_backup_file(os.path.basename(dest_abs)):
                 settings = self.get_auto_backup_settings()
                 retention_days = int(settings.get("retention_days") or self.DEFAULT_RETENTION_DAYS)
                 file_dt = self._extract_backup_datetime(dest_abs)
                 self.cleanup_old_backups(
-                    target_dir=os.path.dirname(dest_abs),
+                    target_dir=dest_dir,
                     retention_days=retention_days,
                     now=file_dt,
                     keep_file=dest_abs,
                 )
 
-            return True, f"Backup realizado com sucesso em:\n{destination_file_path}"
+            img_summary = ""
+            if img_stats["total_images"] > 0 or img_stats["removed_deleted"] > 0:
+                img_summary = (
+                    f"\n\nImagens (backup incremental): "
+                    f"{img_stats['copied_new']} nova(s), "
+                    f"{img_stats['copied_modified']} modificada(s), "
+                    f"{img_stats['skipped_unchanged']} mantida(s) sem recópia, "
+                    f"{img_stats['removed_deleted']} removida(s)."
+                )
+            return True, f"Backup realizado com sucesso em:\n{destination_file_path}{img_summary}"
         except Exception as e:
-            logger.error("Erro ao criar backup do banco de dados: %s", e)
+            logger.error("Erro ao criar backup do banco de dados e imagens: %s", e)
+            # Limpa apenas o arquivo temporário do .db; imagens anteriores do backup ficam 100% preservadas!
+            if os.path.exists(tmp_db_path):
+                try:
+                    os.remove(tmp_db_path)
+                except Exception:
+                    pass
             return False, f"Falha ao realizar backup: {str(e)}"
 
-    def restore_database_backup(self, backup_file_path: str) -> Tuple[bool, str]:
+    def restore_database_backup(
+        self,
+        backup_file_path: str,
+        backup_images_dir: Optional[str] = None,
+    ) -> Tuple[bool, str]:
         """
-        Restaura o banco de dados a partir de um arquivo de backup.
+        Restaura o banco de dados SQLite juntamente com todas as imagens vinculadas
+        e preserva integralmente os vínculos e a estrutura de pastas relativas.
         Passos de segurança:
-        1. Valida se o arquivo de backup é um banco SQLite válido e contém as tabelas necessárias.
-        2. Cria uma cópia de segurança do banco atual antes de sobrescrever.
-        3. Realiza a restauração segura via backup API ou cópia segura.
+        1. Valida o arquivo SQLite de backup (tabelas obrigatórias);
+        2. Verifica se todas as imagens referenciadas pelo backup estão presentes na pasta `images/`;
+        3. Cria cópia preventiva do banco atual antes de sobrescrever;
+        4. Restaura todas as imagens preservando a estrutura de pastas (cópia atômica);
+        5. Restaura o banco SQLite via API nativa, executa migrações, reconstrói/valida vínculos
+           e limpa somente ao final eventuais imagens locais obsoletas que não pertencem ao backup.
         """
         if not os.path.isfile(backup_file_path):
             return False, "Arquivo de backup não encontrado."
 
-        # 1. Validação do arquivo de backup
+        # 1. Validação do arquivo de backup SQLite
         try:
             test_conn = sqlite3.connect(backup_file_path)
             cursor = test_conn.cursor()
@@ -484,7 +806,30 @@ class BackupService:
         except Exception as e:
             return False, f"Arquivo corrompido ou formato SQLite inválido: {str(e)}"
 
-        # 2. Cópia preventiva de segurança do banco atual
+        # 2. Pré-verificação das imagens referenciadas pelo backup
+        bkp_dir = os.path.dirname(os.path.abspath(backup_file_path))
+        src_images_dir = os.path.abspath(backup_images_dir) if backup_images_dir else os.path.join(
+            bkp_dir, config.IMAGES_DIR_NAME
+        )
+        backup_refs = self._collect_snapshot_image_paths(backup_file_path)
+
+        missing_in_backup: List[str] = []
+        for rel_path in sorted(backup_refs):
+            src_abs = self._resolve_under_dir(src_images_dir, rel_path)
+            if not src_abs or not os.path.isfile(src_abs):
+                missing_in_backup.append(rel_path)
+
+        if missing_in_backup:
+            sample = "\n".join(f"• {p}" for p in missing_in_backup[:5])
+            extra = f"\n... e mais {len(missing_in_backup) - 5} imagem(ns)." if len(missing_in_backup) > 5 else ""
+            return (
+                False,
+                "Não foi possível restaurar o backup porque imagens vinculadas às notas estão ausentes na pasta "
+                f"'{config.IMAGES_DIR_NAME}' ao lado do arquivo de backup:\n\n{sample}{extra}\n\n"
+                "Certifique-se de manter a pasta 'images' junto ao arquivo .db do backup.",
+            )
+
+        # 3. Cópia preventiva de segurança do banco atual
         if os.path.exists(self.db_path):
             safety_copy = f"{self.db_path}.safety_{int(sqlite3.sqlite_version_info[0])}.bak"
             try:
@@ -492,8 +837,34 @@ class BackupService:
             except Exception as e:
                 logger.warning("Não foi possível criar cópia preventiva de segurança: %s", e)
 
-        # 3. Restauração atômica
+        # 4. Restauração das imagens preservando a estrutura relativa de pastas (sem apagar atuais ainda)
+        restored_count = 0
+        skipped_existing = 0
         try:
+            if backup_refs:
+                os.makedirs(self.images_dir, exist_ok=True)
+            for rel_path in sorted(backup_refs):
+                src_abs = self._resolve_under_dir(src_images_dir, rel_path)
+                dest_abs = self._resolve_under_dir(self.images_dir, rel_path)
+                if not src_abs or not dest_abs:
+                    raise IOError(f"Caminho de imagem inválido durante restauração: {rel_path}")
+
+                need_copy = True
+                if os.path.isfile(dest_abs):
+                    try:
+                        if os.path.getsize(src_abs) == os.path.getsize(dest_abs):
+                            if compute_sha256_file(src_abs) == compute_sha256_file(dest_abs):
+                                need_copy = False
+                    except Exception:
+                        need_copy = True
+
+                if need_copy:
+                    self._copy_file_atomic(src_abs, dest_abs)
+                    restored_count += 1
+                else:
+                    skipped_existing += 1
+
+            # 5. Restauração atômica do banco SQLite
             backup_conn = sqlite3.connect(backup_file_path)
             target_conn = get_connection(self.db_path)
             try:
@@ -505,9 +876,36 @@ class BackupService:
             from database.migrations import init_db
             init_db(self.db_path)
 
+            # Reconstrói vínculos, limpa imagens locais antigas que não existem no backup e valida integridade
+            img_svc = ImageService(db_path=self.db_path, images_dir=self.images_dir)
+            img_svc.rebuild_all_links_from_notes()
+            cleanup_info = img_svc.cleanup_unlinked_images(clean_orphan_files=True)
+            all_present, missing_after = img_svc.verify_all_linked_images_present()
+
+            self.last_restore_stats = {
+                "restored_images": restored_count,
+                "skipped_existing": skipped_existing,
+                "total_images": len(backup_refs),
+                "removed_obsolete": cleanup_info.get("removed_files", 0),
+                "missing_images": missing_after,
+            }
+
+            if not all_present:
+                return (
+                    False,
+                    f"Banco restaurado, mas {len(missing_after)} imagem(ns) vinculada(s) não foram localizadas após a restauração.",
+                )
+
+            if backup_refs:
+                return (
+                    True,
+                    "Banco de dados e imagens restaurados com sucesso!\n"
+                    f"({len(backup_refs)} imagem(ns) vinculada(s) verificada(s): "
+                    f"{restored_count} restaurada(s), {skipped_existing} já idêntica(s).)",
+                )
             return True, "Banco de dados restaurado com sucesso!"
         except Exception as e:
-            logger.error("Erro durante a restauração do banco: %s", e)
+            logger.error("Erro durante a restauração do banco e imagens: %s", e)
             return False, f"Erro ao restaurar banco de dados: {str(e)}"
 
     def export_entry_to_txt(self, entry: DiaryEntry, target_file_path: str) -> Tuple[bool, str]:

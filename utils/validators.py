@@ -68,3 +68,75 @@ def validate_time(time_str: str) -> Tuple[bool, str]:
         return False, "Horário fora do intervalo permitido (00:00 a 23:59)."
 
     return True, ""
+
+
+def normalize_cpf(raw_cpf: str) -> str:
+    """Extrai apenas os dígitos numéricos de um CPF."""
+    return "".join(ch for ch in (raw_cpf or "") if ch.isdigit())
+
+
+def format_cpf(raw_cpf: str) -> str:
+    """Formata uma sequência numérica de CPF no padrão 000.000.000-00."""
+    digits = normalize_cpf(raw_cpf)[:11]
+    n = len(digits)
+    if n == 0:
+        return ""
+    if n <= 3:
+        return digits
+    if n <= 6:
+        return f"{digits[:3]}.{digits[3:]}"
+    if n <= 9:
+        return f"{digits[:3]}.{digits[3:6]}.{digits[6:]}"
+    return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:11]}"
+
+
+def mask_cpf_display(last2_or_raw: str) -> str:
+    """Retorna exibição mascarada do CPF (ex.: •••.•••.•••-09) para privacidade na UI."""
+    digits = normalize_cpf(last2_or_raw)
+    if len(digits) == 11:
+        return f"•••.•••.•••-{digits[-2:]}"
+    if len(digits) == 2:
+        return f"•••.•••.•••-{digits}"
+    return ""
+
+
+def validate_cpf(raw_cpf: str) -> Tuple[bool, str, str]:
+    """
+    Valida rigorosamente um CPF brasileiro:
+    - Obrigatório (não vazio)
+    - Exatamente 11 dígitos numéricos
+    - Rejeita sequências com todos os dígitos iguais (ex.: 111.111.111-11)
+    - Valida os dois dígitos verificadores oficiais (módulo 11)
+
+    Retorna (valido, cpf_11_digitos, mensagem_erro).
+    """
+    if not raw_cpf or not str(raw_cpf).strip():
+        return False, "", "Informe o CPF."
+
+    # Rejeita caracteres inesperados além de dígitos, pontos, hífen e espaços
+    cleaned_raw = str(raw_cpf).strip()
+    if re.search(r"[^\d.\-\s]", cleaned_raw):
+        return False, "", "CPF inválido. Utilize apenas números no formato 000.000.000-00."
+
+    digits = normalize_cpf(cleaned_raw)
+    if len(digits) != 11:
+        return False, "", "CPF inválido. Informe os 11 dígitos no formato 000.000.000-00."
+
+    if len(set(digits)) == 1:
+        return False, "", "CPF inválido. Informe um número de CPF válido."
+
+    # Cálculo do 1º dígito verificador
+    sum1 = sum(int(digits[i]) * (10 - i) for i in range(9))
+    rem1 = (sum1 * 10) % 11
+    dv1 = 0 if rem1 == 10 else rem1
+    if dv1 != int(digits[9]):
+        return False, "", "CPF inválido. Verifique os números informados."
+
+    # Cálculo do 2º dígito verificador
+    sum2 = sum(int(digits[i]) * (11 - i) for i in range(10))
+    rem2 = (sum2 * 10) % 11
+    dv2 = 0 if rem2 == 10 else rem2
+    if dv2 != int(digits[10]):
+        return False, "", "CPF inválido. Verifique os números informados."
+
+    return True, digits, ""

@@ -10,6 +10,7 @@ from models.diary import DiaryEntry
 from services.diary_service import DiaryService
 from services.authentication_service import AuthenticationService
 from services.backup_service import BackupService
+from services.image_service import ImageService
 from utils.date_utils import (
     get_today_iso,
     format_date_br,
@@ -19,6 +20,7 @@ from utils.date_utils import (
 )
 from views.components.dialogs import UnsavedChangesDialog, show_message
 from views.components.in_note_find_bar import InNoteFindBar
+from views.components.note_images import EditorImageManager
 from views.components.responsive_toolbar import ResponsiveToolbar
 from utils.rich_text import (
     RichTextController,
@@ -80,6 +82,7 @@ class DiaryView(ctk.CTkFrame):
         self.auth_service = auth_service
         self.backup_service = backup_service
         self.spell_service = spell_service or WindowsSpellCheckService()
+        self.image_service = ImageService(db_path=self.diary_service.db_path)
 
         self.on_navigate_to_search = on_navigate_to_search
         self.on_navigate_to_history = on_navigate_to_history
@@ -644,6 +647,17 @@ class DiaryView(ctk.CTkFrame):
             fg_color="transparent",
         )
 
+        self.responsive_format_bar.add_separator(key="sep_img", width=10)
+
+        self.btn_insert_image = self.responsive_format_bar.add_button(
+            key="insert_image",
+            symbol_text="🖼️",
+            full_label="🖼️ Inserir Imagem na Nota",
+            command=self._on_insert_image_clicked,
+            width=38,
+            height=28,
+        )
+
         self.txt_content = ctk.CTkTextbox(
             self.editor_container,
             wrap="word",
@@ -672,6 +686,14 @@ class DiaryView(ctk.CTkFrame):
         configure_syntax_tags(self.txt_content._textbox)
         self.txt_content._textbox.bind("<Button-3>", self._on_textbox_context_menu)
         self.txt_content._textbox.bind("<Button-2>", self._on_textbox_context_menu)
+
+        # Gerenciador de imagens inline (deve ser acoplado antes de rich_text.load)
+        self.image_manager = EditorImageManager(
+            self.txt_content,
+            image_service=self.image_service,
+            on_change_callback=self._on_text_modified,
+            read_only=False,
+        )
 
         # Controlador de formatação rica (Fonte, Tamanho, Negrito, Sublinhado e Riscado)
         self.rich_text = RichTextController(
@@ -777,6 +799,8 @@ class DiaryView(ctk.CTkFrame):
             tb.configure(undo=False)
         except Exception:
             pass
+        if hasattr(self, "image_manager"):
+            self.image_manager.clear(release_pending=True)
         tb.delete("1.0", "end")
         if content:
             tb.insert("1.0", content)
@@ -830,7 +854,14 @@ class DiaryView(ctk.CTkFrame):
             text = self.txt_content.get("1.0", "end-1c")
         chars = len(text)
         words = len(text.split()) if text.strip() else 0
-        self.lbl_word_count.configure(text=f"{words} palavras | {chars:,} caracteres")
+        img_count = self.image_manager.get_image_count() if hasattr(self, "image_manager") else 0
+        if img_count > 0:
+            img_word = "imagem" if img_count == 1 else "imagens"
+            self.lbl_word_count.configure(
+                text=f"{words} palavras | {chars:,} caracteres | 🖼️ {img_count} {img_word}"
+            )
+        else:
+            self.lbl_word_count.configure(text=f"{words} palavras | {chars:,} caracteres")
 
     def _schedule_counts_update(self):
         if self._counts_timer_id is not None:
@@ -962,6 +993,8 @@ class DiaryView(ctk.CTkFrame):
                 formatting_json=fmt_json,
             )
             self.active_entry = saved_entry
+            if hasattr(self, "image_manager"):
+                self.image_manager.on_document_saved()
             self.has_unsaved_changes = False
             self._update_status_indicator(saved=True, timestamp=saved_entry.updated_at)
 
@@ -993,6 +1026,8 @@ class DiaryView(ctk.CTkFrame):
             return self.save_current_entry()
         elif diag.result == "discard":
             self.has_unsaved_changes = False
+            if hasattr(self, "image_manager"):
+                self.image_manager.on_document_discarded()
             return True
         else:
             return False
@@ -1374,6 +1409,10 @@ class DiaryView(ctk.CTkFrame):
             label="📄 Colar",
             command=self._on_paste,
         )
+        menu.add_command(
+            label="🖼️ Inserir Imagem...",
+            command=self._on_insert_image_clicked,
+        )
         menu.add_separator()
         menu.add_command(
             label="🔠 Converter Seleção para MAIÚSCULO",
@@ -1503,25 +1542,42 @@ class DiaryView(ctk.CTkFrame):
         self.txt_content.focus_set()
         self._run_spellcheck()
 
+    def _on_insert_image_clicked(self):
+        """Abre o seletor de imagens do computador e insere inline na posição atual do cursor."""
+        if hasattr(self, "image_manager"):
+            self.image_manager.insert_images_via_dialog(self)
+
+    def refresh_theme(self):
+        """Reaplica o tema Claro/Escuro nos cards inline de imagem."""
+        if hasattr(self, "image_manager"):
+            self.image_manager.apply_theme()
+
     def _on_paste(self, event=None):
         """
-        Trata a colagem de texto no Diário do Dia com alta performance:
-        - Calcula o índice final em Python puro O(1) (sem travessia O(N) no Tcl/Tk)
-        - Destaca sintaxe apenas nas linhas afetadas pela colagem (sem recolorir todo o arquivo)
+        Trata a colagem de texto e imagens (incluindo trechos mistos texto+imagem copiados via
+        Ctrl+C/Ctrl+X, prints da tela e arquivos de imagem) no Diário do Dia com alta performance:
+        - Se houver trecho misto (texto + imagem) ou imagem no clipboard, cola preservando posições exatas
+        - Se houver apenas texto puro, aplica o caminho rápido O(1) de texto
         - Mantém o cursor no final da cópia e registra separador no histórico de Desfazer (Ctrl+Z).
         """
         text_widget = self.txt_content._textbox
+        clipboard_text = ""
         try:
             clipboard_text = self.clipboard_get()
         except tk.TclError:
-            return "break"
-
-        if not clipboard_text:
-            return "break"
+            clipboard_text = ""
 
         # Normaliza quebras de linha CRLF/CR do Windows para cálculo exato de linha.coluna
         if "\r" in clipboard_text:
             clipboard_text = clipboard_text.replace("\r\n", "\n").replace("\r", "\n")
+
+        if hasattr(self, "image_manager") and self.image_manager.try_paste_from_clipboard(
+            clipboard_text=clipboard_text
+        ):
+            return "break"
+
+        if not clipboard_text:
+            return "break"
 
         commit_history_before_action(self.txt_content)
         try:
@@ -1643,5 +1699,8 @@ class DiaryView(ctk.CTkFrame):
             except Exception:
                 pass
             self.autosave_timer_id = None
+
+        if hasattr(self, "image_manager"):
+            self.image_manager.clear(release_pending=True)
 
         super().destroy()

@@ -191,8 +191,8 @@ class BackupView(ctk.CTkFrame):
 
         self.lbl_backup_desc = ctk.CTkLabel(
             self.card_backup,
-            text="Gera uma cópia completa e consistente do banco de dados SQLite (incluindo usuários, notas, pastas, diários e dicionário personalizado). "
-                 "Utiliza a API nativa de backup do SQLite para garantir consistência mesmo durante gravações.",
+            text="Gera uma cópia completa e consistente do banco de dados SQLite (usuários, notas, pastas, diários, tarefas e dicionário) "
+                 "juntamente com o backup incremental das imagens (copia apenas novas ou modificadas e sincroniza exclusões com segurança na pasta 'images/' ao lado do backup).",
             font=ctk.CTkFont(size=13),
             text_color=config.COLORS["text_muted"],
             wraplength=760,
@@ -426,7 +426,7 @@ class BackupView(ctk.CTkFrame):
 
         self.lbl_restore_desc = ctk.CTkLabel(
             self.card_restore,
-            text="Permite recuperar seus dados a partir de um arquivo de backup previamente gerado (.db ou .bak).\n"
+            text="Permite recuperar o banco de dados e todas as imagens vinculadas às notas a partir de um backup previamente gerado (.db ou .bak com sua pasta 'images/' associada).\n"
                  "⚠️ ATENÇÃO: A restauração substituirá os dados atuais da aplicação. O sistema criará automaticamente uma cópia preventiva antes de aplicar o backup.",
             font=ctk.CTkFont(size=13),
             text_color=config.COLORS["text_muted"],

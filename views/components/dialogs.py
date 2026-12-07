@@ -6,9 +6,11 @@ from typing import Optional, Callable, Tuple
 import config
 from services.diary_service import DiaryService
 from services.note_service import NoteService
+from services.image_service import ImageService
 from utils.date_utils import format_date_br, format_date_long_br
 from views.components.responsive_toolbar import ResponsiveToolbar
 from views.components.in_note_find_bar import InNoteFindBar
+from views.components.note_images import EditorImageManager
 from utils.window_utils import center_modal_on_parent
 from utils.syntax_highlighter import (
     convert_selection_case,
@@ -730,6 +732,17 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             hover_color="#BE185D",
         )
 
+        self.responsive_format_bar.add_separator(key="sep_img", width=10)
+
+        self.btn_insert_image = self.responsive_format_bar.add_button(
+            key="insert_image",
+            symbol_text="🖼️",
+            full_label="🖼️ Inserir Imagem na Nota",
+            command=self._on_insert_image,
+            width=36,
+            height=26,
+        )
+
         self.txt_content = ctk.CTkTextbox(
             self.text_card,
             wrap="word",
@@ -750,8 +763,22 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             padx=12,
         )
         self.txt_content.bind("<KeyRelease>", self._on_text_modified)
+        self.txt_content._textbox.bind("<<Paste>>", self._on_paste)
         enable_undo_redo(self.txt_content, on_change_callback=self._on_text_modified)
         configure_syntax_tags(self.txt_content._textbox)
+
+        svc_db = (
+            self.note_service.db_path
+            if self.is_folder_note and self.note_service is not None
+            else (self.diary_service.db_path if self.diary_service is not None else None)
+        )
+        self.image_service = ImageService(db_path=svc_db)
+        self.image_manager = EditorImageManager(
+            self.txt_content,
+            image_service=self.image_service,
+            on_change_callback=self._on_text_modified,
+            read_only=True,
+        )
 
         # Controlador de formatação rica (Fonte, Tamanho, Negrito, Sublinhado e Riscado)
         self.rich_text = RichTextController(
@@ -870,7 +897,14 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
     def _update_meta_and_counts(self, current_text: str):
         words = len(current_text.split()) if current_text.strip() else 0
         chars = len(current_text)
-        self.lbl_counts.configure(text=f"{words} palavras | {chars:,} caracteres")
+        img_count = self.image_manager.get_image_count() if hasattr(self, "image_manager") else 0
+        if img_count > 0:
+            img_word = "imagem" if img_count == 1 else "imagens"
+            self.lbl_counts.configure(
+                text=f"{words} palavras | {chars:,} caracteres | 🖼️ {img_count} {img_word}"
+            )
+        else:
+            self.lbl_counts.configure(text=f"{words} palavras | {chars:,} caracteres")
 
         parts = []
         if self.is_folder_note:
@@ -889,6 +923,9 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
 
     def _load_content_into_viewer(self):
         self.txt_content.configure(state="normal")
+        if hasattr(self, "image_manager"):
+            self.image_manager.set_editable(self.is_editing)
+            self.image_manager.clear(release_pending=False)
         self.txt_content.delete("1.0", "end")
         self.txt_content.insert("1.0", self.original_content)
         auto_highlight_content(self.txt_content)
@@ -930,6 +967,31 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             self.btn_redo.configure(state=case_state)
         if hasattr(self, "btn_cut"):
             self.btn_cut.configure(state=case_state)
+        if hasattr(self, "btn_insert_image"):
+            self.btn_insert_image.configure(state=case_state)
+
+    def _on_insert_image(self):
+        if not self.is_editing or not hasattr(self, "image_manager"):
+            return
+        self.image_manager.insert_images_via_dialog(self)
+
+    def _on_paste(self, _event=None):
+        if not self.is_editing:
+            return "break"
+        clipboard_text = ""
+        try:
+            clipboard_text = self.clipboard_get()
+        except tk.TclError:
+            clipboard_text = ""
+        if "\r" in clipboard_text:
+            clipboard_text = clipboard_text.replace("\r\n", "\n").replace("\r", "\n")
+        if hasattr(self, "image_manager") and self.image_manager.try_paste_from_clipboard(
+            clipboard_text=clipboard_text
+        ):
+            return "break"
+        if not clipboard_text:
+            return "break"
+        return None
 
     def _on_undo(self):
         if not self.is_editing:
@@ -1081,6 +1143,8 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             return
         self.is_editing = True
         self.txt_content.configure(state="normal")
+        if hasattr(self, "image_manager"):
+            self.image_manager.set_editable(True)
         clear_search_highlights(self.txt_content)
         reset_undo_stack(self.txt_content)
 
@@ -1117,6 +1181,9 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
 
         self.is_editing = False
         self.has_unsaved_changes = False
+        if hasattr(self, "image_manager"):
+            self.image_manager.on_document_discarded()
+            self.image_manager.set_editable(False)
         self.title(self._window_title_read)
         self.lbl_mode_badge.configure(
             text="🔒 Somente Leitura",
@@ -1193,6 +1260,9 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
 
             self.has_unsaved_changes = False
             self.is_editing = False
+            if hasattr(self, "image_manager"):
+                self.image_manager.on_document_saved()
+                self.image_manager.set_editable(False)
 
             self.title(self._window_title_read)
             self.lbl_mode_badge.configure(
@@ -1220,9 +1290,12 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             return False
 
     def _copy_to_clipboard(self):
-        text = self.txt_content.get("1.0", "end-1c")
-        self.clipboard_clear()
-        self.clipboard_append(text)
+        if hasattr(self, "image_manager"):
+            self.image_manager.copy_range("1.0", "end-1c")
+        else:
+            text = self.txt_content.get("1.0", "end-1c")
+            self.clipboard_clear()
+            self.clipboard_append(text)
         orig_text = self.btn_copy.cget("text")
         self.btn_copy.configure(text="✅ Copiado!")
         self.after(1200, lambda: self.btn_copy.configure(text=orig_text) if self.winfo_exists() else None)
@@ -1235,6 +1308,8 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             return self.save_changes()
         elif diag.result == "discard":
             self.has_unsaved_changes = False
+            if hasattr(self, "image_manager"):
+                self.image_manager.on_document_discarded()
             return True
         return False
 

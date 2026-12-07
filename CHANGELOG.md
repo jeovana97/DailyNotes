@@ -7,6 +7,33 @@ e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/p
 
 ---
 
+## [1.10.0] - 2026-12-07
+### Added
+- **Suporte completo à inclusão de imagens diretamente no conteúdo das notas:**
+  - Adicionado botão **`🖼️`** e opção **`🖼️ Inserir Imagem...`** no menu de contexto do **Diário do Dia** (`views/diary_view.py`), **Notas & Pastas** (`views/notes_view.py`) e janelas de leitura/edição (`DiaryNoteReaderDialog` e `FolderNoteReaderDialog` em `views/components/dialogs.py`), além da colagem direta de prints da área de transferência e exibição na pré-visualização do **Histórico & Calendário** (`views/history_view.py`).
+  - Criados os componentes `InlineImageCard`, `ImageViewerDialog` (visualização ampliada com zoom, cópia e exportação de cópia) e `EditorImageManager` (`views/components/note_images.py`), integrados à formatação rica (`utils/rich_text.py`) e ao histórico de **Desfazer (`Ctrl+Z`) / Refazer (`Ctrl+Y`)** (`utils/editor_history.py`), preservando a posição exata de cada imagem no texto.
+  - Criado o serviço `ImageService` (`services/image_service.py`) armazenando os arquivos físicos na pasta dedicada `images/` na raiz do aplicativo (`config.py`), separada do SQLite, com caminhos relativos POSIX portáteis, deduplicação por hash **SHA-256**, tabelas relacionais `note_images` e `note_image_links` com triggers automáticos (`database/schema.py`, `database/migrations.py`), preservação em movimentações de notas/pastas (`services/diary_service.py`, `services/note_service.py`) e limpeza segura de arquivos órfãos sem vínculo.
+- **Backup incremental de imagens com sincronização segura e restauração completa:**
+  - Atualizado `BackupService` (`services/backup_service.py`) e `views/backup_view.py` para incluir a pasta `images/` em backups manuais e automáticos utilizando estratégia incremental em duas fases (*Two-Phase Commit* com manifesto `.backup_manifest.json`): copia somente imagens novas ou modificadas, evita recópia de arquivos inalterados e remove do backup imagens excluídas apenas após a confirmação integral do backup (protegendo contra interrupções ou falhas).
+  - Restauração do backup atualizada para recuperar o banco SQLite, todas as imagens e seus vínculos com as notas, validando a integridade e bloqueando restaurações incompletas caso faltem imagens vinculadas.
+- **Cópia e transferência de imagens junto com o texto (interno e para aplicativos externos):**
+  - Criado o utilitário multi-formato `utils/rich_clipboard.py` gravando simultaneamente na área de transferência do Windows os formatos **`Rich Text Format` (`CF_RTF` com `\pict\pngblip`/`\pict\jpegblip`)** para **Microsoft Word/Office/LibreOffice**, **`HTML Format` (`CF_HTML` com imagens embutidas em Data URI Base64 e offsets UTF-8 em bytes)** para **navegadores e editores web**, **`CF_UNICODETEXT`** para texto simples e **`CF_DIB` + `PNG` + `RTF` + `HTML`** ao copiar uma imagem isolada — sem depender de caminhos locais.
+  - Suporte completo a **`Ctrl+C`**, **`Ctrl+X`** e **`Ctrl+V`** (além do botão **`📋 Copiar`** nos cards de imagem, no visualizador e nas janelas de leitura) preservando texto, formatação rica (`B`, `I`, `U`, `S`, fonte, tamanho, alinhamento) e imagens nas posições exatas, inclusive com colagem de `HTML Format` externo contendo imagens embutidas.
+- **Recuperação de senha utilizando CPF como palavra-chave:**
+  - Adicionada validação oficial de CPF (11 dígitos, rejeição de sequências repetidas e verificação dos dois dígitos verificadores pelo módulo 11 em `utils/validators.py`) e máscara automática **`000.000.000-00`** (`attach_cpf_mask` em `utils/input_masks.py`).
+  - Campo **CPF obrigatório** adicionado em todos os novos cadastros: **Configuração Inicial do Administrador**, **Novo Cadastro de Usuário** (`views/login_view.py`) e **Cadastro de Usuários pelo Administrador** (`views/users_view.py`).
+  - Para contas já cadastradas sem CPF (sem atribuição automática de CPF na migração), adicionado o modal **`RegisterCpfDialog`** e indicador/botão **`🪪 Cadastrar CPF`** no perfil (`views/main_window.py`), solicitando o preenchimento e validação do CPF no próximo acesso antes de habilitar a recuperação de senha, além de suporte de vinculação na gestão de usuários (`views/users_view.py`).
+  - Adicionada a opção **`Esqueci minha senha`** na tela de login (`views/login_view.py`) com validação de Usuário + CPF e definição de nova senha sem exibir a senha antiga. Para contas ativas legadas sem CPF que esqueceram a senha, informar **`111.111.111-11`** exige obrigatoriamente o cadastro e confirmação de um CPF verdadeiro antes de liberar a redefinição da senha (gravando CPF e nova senha atomicamente e desativando `111.111.111-11` em seguida).
+
+### Security
+- **Proteções de segurança na recuperação de senha por CPF (`services/authentication_service.py`, `database/schema.py`, `database/migrations.py`, `models/user.py`):**
+  - CPF armazenado exclusivamente por hash seguro (**Argon2id/PBKDF2** com salt aleatório em `cpf_hash`) e digest **HMAC-SHA256** único (`cpf_lookup_digest`), mantendo apenas os 2 últimos dígitos (`cpf_last2`) para exibição mascarada (`•••.•••.•••-XX`), nunca em texto puro no banco.
+  - Proteção anti-enumeração com mensagens genéricas idênticas e equalização de tempo de resposta para evitar identificar se um CPF ou usuário possui cadastro no sistema.
+  - Controle persistente contra força bruta na tabela `password_recovery_attempts` com bloqueio progressivo (5 a 30 minutos após excesso de tentativas falhas por usuário ou globais), mantido mesmo após reiniciar o aplicativo.
+  - Redefinição de senha via token efêmero de uso único (expiração de 5 minutos), gravando apenas o novo hash de senha (preservando integralmente os demais dados e configurações do usuário) e limpando credenciais salvas antigas.
+
+---
+
 ## [1.9.0] - 2026-12-03
 ### Added
 - **Pesquisa rápida dentro da nota (`Ctrl + F`):**

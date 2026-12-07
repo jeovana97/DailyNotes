@@ -10,9 +10,11 @@ from models.user import User
 from models.note import NoteFolder, NoteItem
 from services.note_service import NoteService
 from services.import_service import ImportService, ConflictResolution
+from services.image_service import ImageService
 from services.spellcheck_service import WindowsSpellCheckService
 from views.components.dialogs import UnsavedChangesDialog, show_message, ask_confirmation
 from views.components.in_note_find_bar import InNoteFindBar
+from views.components.note_images import EditorImageManager
 from views.components.responsive_toolbar import ResponsiveToolbar
 from utils.rich_text import (
     RichTextController,
@@ -731,6 +733,7 @@ class NotesView(ctk.CTkFrame):
             note_service=self.note_service,
             db_path=self.note_service.db_path,
         )
+        self.image_service = ImageService(db_path=self.note_service.db_path)
 
         # Estado da nota e pasta selecionadas
         self.active_note: Optional[NoteItem] = None
@@ -1411,6 +1414,17 @@ class NotesView(ctk.CTkFrame):
             fg_color="transparent",
         )
 
+        self.responsive_format_bar.add_separator(key="sep_img", width=10)
+
+        self.btn_insert_image = self.responsive_format_bar.add_button(
+            key="insert_image",
+            symbol_text="🖼️",
+            full_label="🖼️ Inserir Imagem na Nota",
+            command=self._on_insert_image_clicked,
+            width=38,
+            height=28,
+        )
+
         self.txt_content = ctk.CTkTextbox(
             self.editor_container,
             wrap="word",
@@ -1440,6 +1454,14 @@ class NotesView(ctk.CTkFrame):
         configure_syntax_tags(self.txt_content._textbox)
         self.txt_content._textbox.bind("<Button-3>", self._on_textbox_context_menu)
         self.txt_content._textbox.bind("<Button-2>", self._on_textbox_context_menu)
+
+        # Gerenciador de imagens inline (acoplado antes do rich_text para restauração fiel)
+        self.image_manager = EditorImageManager(
+            self.txt_content,
+            image_service=self.image_service,
+            on_change_callback=self._on_field_modified,
+            read_only=False,
+        )
 
         # Controlador de formatação rica (Fonte, Tamanho, Negrito, Sublinhado e Riscado)
         self.rich_text = RichTextController(
@@ -2210,6 +2232,8 @@ class NotesView(ctk.CTkFrame):
         try:
             self.active_note = None
             self.entry_title.delete(0, "end")
+            if hasattr(self, "image_manager"):
+                self.image_manager.clear(release_pending=True)
             self.txt_content.delete("1.0", "end")
             self._refresh_folder_combo(folder_id)
             self.has_unsaved_changes = False
@@ -2270,6 +2294,8 @@ class NotesView(ctk.CTkFrame):
                 tb.configure(undo=False)
             except Exception:
                 pass
+            if hasattr(self, "image_manager"):
+                self.image_manager.clear(release_pending=True)
             tb.delete("1.0", "end")
             if note_content:
                 tb.insert("1.0", note_content)
@@ -2414,7 +2440,14 @@ class NotesView(ctk.CTkFrame):
         text = self.txt_content.get("1.0", "end-1c")
         chars = len(text)
         words = len(text.split()) if text.strip() else 0
-        self.lbl_word_count.configure(text=f"{words} palavras | {chars:,} caracteres")
+        img_count = self.image_manager.get_image_count() if hasattr(self, "image_manager") else 0
+        if img_count > 0:
+            img_word = "imagem" if img_count == 1 else "imagens"
+            self.lbl_word_count.configure(
+                text=f"{words} palavras | {chars:,} caracteres | 🖼️ {img_count} {img_word}"
+            )
+        else:
+            self.lbl_word_count.configure(text=f"{words} palavras | {chars:,} caracteres")
 
     def _update_status_indicator(self, saved: bool, timestamp: str = ""):
         if saved:
@@ -2479,6 +2512,8 @@ class NotesView(ctk.CTkFrame):
             )
 
             self.active_note = saved_note
+            if hasattr(self, "image_manager"):
+                self.image_manager.on_document_saved()
             self.selected_folder_id = saved_note.folder_id
             self._editor_folder_id = saved_note.folder_id
             if saved_note.folder_id is not None:
@@ -2521,6 +2556,8 @@ class NotesView(ctk.CTkFrame):
             return self.save_current_note()
         elif diag.result == "discard":
             self.has_unsaved_changes = False
+            if hasattr(self, "image_manager"):
+                self.image_manager.on_document_discarded()
             return True
         else:
             return False
@@ -2772,22 +2809,38 @@ class NotesView(ctk.CTkFrame):
         except Exception as e:
             show_message(self, "Imprimir Nota", f"Não foi possível abrir o arquivo para impressão:\n{e}", kind="warning")
 
+    def _on_insert_image_clicked(self):
+        """Abre o seletor de imagens do computador e insere inline na nota."""
+        if hasattr(self, "image_manager"):
+            self.image_manager.insert_images_via_dialog(self)
+
+    def refresh_theme(self):
+        """Reaplica o tema Claro/Escuro nos cards inline de imagem."""
+        if hasattr(self, "image_manager"):
+            self.image_manager.apply_theme()
+
     def _on_paste(self, event=None):
         """
-        Trata a colagem de texto na nota com alta performance (destaque incremental apenas
-        nas linhas coladas, cálculo de índice em Python puro e separador de Undo).
+        Trata a colagem de texto e imagens (incluindo trechos mistos texto+imagem copiados via
+        Ctrl+C/Ctrl+X, prints e arquivos de imagem) na nota com alta performance.
         """
         text_widget = self.txt_content._textbox
+        clipboard_text = ""
         try:
             clipboard_text = self.clipboard_get()
         except tk.TclError:
+            clipboard_text = ""
+
+        if "\r" in clipboard_text:
+            clipboard_text = clipboard_text.replace("\r\n", "\n").replace("\r", "\n")
+
+        if hasattr(self, "image_manager") and self.image_manager.try_paste_from_clipboard(
+            clipboard_text=clipboard_text
+        ):
             return "break"
 
         if not clipboard_text:
             return "break"
-
-        if "\r" in clipboard_text:
-            clipboard_text = clipboard_text.replace("\r\n", "\n").replace("\r", "\n")
 
         commit_history_before_action(self.txt_content)
         try:
@@ -3105,6 +3158,10 @@ class NotesView(ctk.CTkFrame):
         menu.add_command(
             label="📄 Colar",
             command=self._on_paste,
+        )
+        menu.add_command(
+            label="🖼️ Inserir Imagem...",
+            command=self._on_insert_image_clicked,
         )
         menu.add_separator()
         menu.add_command(

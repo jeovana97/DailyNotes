@@ -17,6 +17,7 @@ from services.spellcheck_service import WindowsSpellCheckService
 from services.update_service import UpdateService
 from services.schedule_service import ScheduleService
 from services.task_service import TaskService
+from services.settings_service import SettingsService
 from utils.notification_utils import consume_pending_toast_action
 
 from views.login_view import LoginView
@@ -27,13 +28,26 @@ from views.search_view import SearchView
 from views.history_view import HistoryView
 from views.import_view import ImportView
 from views.backup_view import BackupView
+from views.settings_view import SettingsView
 from views.users_view import UsersView
 from views.components.dialogs import show_message, ask_confirmation
 from views.components.update_dialog import UpdateAvailableDialog
 from views.components.changelog_dialog import WhatsNewDialog
+from views.components.shortcuts_dialog import ShortcutsDialog
 from views.components.responsive_toolbar import WidgetTooltip
 from utils.input_masks import attach_cpf_mask
 from utils.syntax_highlighter import configure_syntax_tags
+from utils.theme_manager import (
+    DEFAULT_VISUAL_SETTINGS,
+    apply_global_fonts_to_tree,
+    apply_visual_settings_globally,
+    get_menu_font,
+    get_theme_preset,
+    get_ui_font,
+    load_profile_avatar_ctk_image,
+    resolve_appearance_mode,
+    sanitize_visual_settings,
+)
 from utils.validators import normalize_cpf, validate_cpf
 from utils.window_utils import center_window_on_primary_screen, get_display_monitors, center_modal_on_parent
 
@@ -83,12 +97,18 @@ class RegisterCpfDialog(ctk.CTkToplevel):
         )
         self.lbl_title.pack(pady=(14, 4))
 
+        desc_text = (
+            f"Olá, {user.full_name}! Como Administrador (@{user.username}), o cadastro de um CPF válido é obrigatório.\n"
+            "Informe e confirme seu CPF para habilitar a recuperação de senha na tela de login."
+            if user.is_admin
+            else (
+                f"Olá, {user.full_name}! O CPF é opcional para sua conta (@{user.username}).\n"
+                "Caso deseje, informe e confirme seu CPF para habilitar a recuperação de senha na tela de login."
+            )
+        )
         self.lbl_desc = ctk.CTkLabel(
             self.container,
-            text=(
-                f"Olá, {user.full_name}! Sua conta (@{user.username}) ainda não possui um CPF vinculado.\n"
-                "Informe e confirme seu CPF para habilitar a recuperação de senha na tela de login."
-            ),
+            text=desc_text,
             font=ctk.CTkFont(size=12),
             text_color=config.COLORS["text_muted"],
             wraplength=390,
@@ -476,12 +496,34 @@ class MainWindow(ctk.CTk):
 
         self.db_path = db_path or config.DB_PATH
         self.auth_service = AuthenticationService(db_path=self.db_path)
+        self.settings_service = SettingsService(db_path=self.db_path)
 
-        initial_theme = self.auth_service.get_last_theme_preference() or config.APPEARANCE_MODE
-        ctk.set_appearance_mode(initial_theme)
         ctk.set_default_color_theme(config.DEFAULT_COLOR_THEME)
 
-        self.title(config.APP_NAME)
+        # Carrega automaticamente as preferências visuais salvas na inicialização do aplicativo
+        last_saved_cfg = self.settings_service.get_last_saved_settings()
+        if last_saved_cfg is not None:
+            self.visual_settings = apply_visual_settings_globally(
+                last_saved_cfg.to_dict(), apply_ctk_mode=True
+            )
+        else:
+            initial_theme = self.auth_service.get_last_theme_preference() or config.APPEARANCE_MODE
+            fallback_key = "claro" if str(initial_theme).lower() == "light" else "escuro"
+            preset = get_theme_preset(fallback_key)
+            base_cfg = dict(DEFAULT_VISUAL_SETTINGS)
+            base_cfg["tema"] = fallback_key
+            base_cfg.update({k: v for k, v in preset.items() if k.startswith("cor_")})
+            self.visual_settings = apply_visual_settings_globally(base_cfg, apply_ctk_mode=True)
+
+        self.configure(fg_color=config.COLORS["bg_dark"])
+
+        self.is_dev_mode = config.is_dev_mode()
+        window_title = (
+            f"{config.APP_NAME} — {config.DEV_ENV_LABEL}"
+            if self.is_dev_mode
+            else config.APP_NAME
+        )
+        self.title(window_title)
         self.minsize(1050, 680)
         self._apply_centered_geometry()
         # Reaplica após 60ms e 200ms para garantir centralização exata na tela principal após cálculo de DPI
@@ -512,7 +554,10 @@ class MainWindow(ctk.CTk):
 
         self.current_user: Optional[User] = None
         self.active_view = None
+        self._current_view_name: str = "diary"
         self._cached_diary_view: Optional[DiaryView] = None
+        self._user_avatar_expanded_img: Optional[ctk.CTkImage] = None
+        self._user_avatar_collapsed_img: Optional[ctk.CTkImage] = None
         self.nav_buttons = {}
         self._nav_items_meta = {}
         self.sidebar_collapsed: bool = False
@@ -521,6 +566,7 @@ class MainWindow(ctk.CTk):
         self._reminder_timer_id = None
         self._toast_poll_timer_id = None
         self._cpf_prompt_job = None
+        self._shortcuts_dialog: Optional[ShortcutsDialog] = None
         self._pending_toast_open: bool = False
         self._pending_schedule_open_id: Optional[int] = None
         self._update_checked = False
@@ -661,18 +707,26 @@ class MainWindow(ctk.CTk):
         for widget in self.winfo_children():
             widget.destroy()
 
+        self.configure(fg_color=config.COLORS["bg_dark"])
         self.login_view = LoginView(
             self,
             auth_service=self.auth_service,
             on_login_success=lambda u: self._on_login_success(u, prompt_cpf=True),
         )
         self.login_view.pack(fill="both", expand=True)
+        apply_global_fonts_to_tree(self.login_view, self.visual_settings)
 
     def _on_login_success(self, user: User, prompt_cpf: bool = False):
         """Invocado após autenticação com sucesso."""
         self.current_user = user
-        user_theme = "light" if str(getattr(user, "theme_preference", "dark")).lower() == "light" else "dark"
-        ctk.set_appearance_mode(user_theme)
+        user_cfg = self.settings_service.get_settings(
+            user.id,
+            fallback_theme_preference=getattr(user, "theme_preference", None),
+        )
+        self.visual_settings = apply_visual_settings_globally(
+            user_cfg.to_dict(), apply_ctk_mode=True
+        )
+        self.configure(fg_color=config.COLORS["bg_dark"])
         self._build_main_layout()
         # Verifica se há solicitação pendente para abrir uma tarefa/agendamento via notificação
         pending_action = consume_pending_toast_action()
@@ -692,14 +746,15 @@ class MainWindow(ctk.CTk):
         else:
             self.navigate_to("diary")
 
-        # Para usuários já cadastrados sem CPF, solicita preenchimento no acesso antes de habilitar recuperação
+        # Somente Administradores sem CPF recebem solicitação automática de preenchimento ao logar;
+        # usuários comuns podem acessar e usar o sistema livremente sem CPF.
         if getattr(self, "_cpf_prompt_job", None) is not None:
             try:
                 self.after_cancel(self._cpf_prompt_job)
             except Exception:
                 pass
             self._cpf_prompt_job = None
-        if prompt_cpf and self.current_user and not self.current_user.has_cpf:
+        if prompt_cpf and self.current_user and self.current_user.is_admin and not self.current_user.has_cpf:
             self._cpf_prompt_job = self.after(220, self._prompt_missing_cpf_if_needed)
 
     def _build_main_layout(self):
@@ -710,6 +765,7 @@ class MainWindow(ctk.CTk):
             widget.destroy()
 
         # Layout com grid de 2 colunas: Menu Lateral (col 0) | Conteúdo (col 1)
+        self.configure(fg_color=config.COLORS["bg_dark"])
         self.grid_columnconfigure(0, weight=0)
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -756,14 +812,33 @@ class MainWindow(ctk.CTk):
             )
         self.lbl_logo.pack(side="left", padx=(4, 8))
 
+        self.brand_text_frame = ctk.CTkFrame(self.brand_frame, fg_color="transparent")
+        self.brand_text_frame.pack(side="left", fill="x", expand=True)
+
         self.lbl_app = ctk.CTkLabel(
-            self.brand_frame,
+            self.brand_text_frame,
             text="Diário de\nAnotações",
             font=ctk.CTkFont(size=15, weight="bold"),
             text_color=config.COLORS["text_dark"],
             justify="left",
+            anchor="w",
         )
-        self.lbl_app.pack(side="left", fill="x", expand=True)
+        self.lbl_app.pack(fill="x", anchor="w")
+
+        self.lbl_dev_badge = None
+        if self.is_dev_mode:
+            self.lbl_dev_badge = ctk.CTkLabel(
+                self.brand_text_frame,
+                text=f"🧪 {config.DEV_ENV_LABEL}",
+                font=ctk.CTkFont(size=10, weight="bold"),
+                fg_color=config.COLORS["warning"],
+                text_color="#FFFFFF",
+                corner_radius=5,
+                padx=6,
+                pady=1,
+                anchor="w",
+            )
+            self.lbl_dev_badge.pack(anchor="w", pady=(3, 0))
 
         self.btn_toggle_sidebar = ctk.CTkButton(
             self.brand_frame,
@@ -802,7 +877,7 @@ class MainWindow(ctk.CTk):
         except Exception:
             pass
 
-        # Card do Usuário Logado
+        # Card do Usuário Logado (com Foto de Perfil / Avatar Padrão)
         self.user_card = ctk.CTkFrame(
             self.sidebar_scroll,
             corner_radius=10,
@@ -812,39 +887,59 @@ class MainWindow(ctk.CTk):
         )
         self.user_card.pack(fill="x", padx=6, pady=(0, 14))
 
+        self.user_identity_frame = ctk.CTkFrame(self.user_card, fg_color="transparent")
+        self.user_identity_frame.pack(fill="x", padx=10, pady=(10, 4))
+
+        self.lbl_user_avatar = ctk.CTkLabel(
+            self.user_identity_frame,
+            text="",
+            cursor="hand2",
+        )
+        self.lbl_user_avatar.pack(side="left", padx=(0, 8))
+        self.lbl_user_avatar.bind(
+            "<Button-1>",
+            lambda _e: self.navigate_to("settings", section="profile"),
+        )
+
+        self.user_text_box = ctk.CTkFrame(self.user_identity_frame, fg_color="transparent")
+        self.user_text_box.pack(side="left", fill="x", expand=True)
+
         self.lbl_user_name = ctk.CTkLabel(
-            self.user_card,
-            text=f"👤 {self.current_user.full_name}",
-            font=ctk.CTkFont(size=13, weight="bold"),
+            self.user_text_box,
+            text=self.current_user.full_name,
+            font=get_ui_font(weight="bold"),
             text_color=config.COLORS["text_dark"],
             anchor="w",
         )
-        self.lbl_user_name.pack(fill="x", padx=12, pady=(10, 2))
+        self.lbl_user_name.pack(fill="x")
 
         role_label = "🛡️ Administrador" if self.current_user.is_admin else "👤 Usuário"
         self.lbl_role = ctk.CTkLabel(
-            self.user_card,
+            self.user_text_box,
             text=role_label,
-            font=ctk.CTkFont(size=11),
+            font=get_ui_font(size_delta=-2),
             text_color=config.COLORS["text_muted"],
             anchor="w",
         )
-        self.lbl_role.pack(fill="x", padx=12, pady=(0, 2))
+        self.lbl_role.pack(fill="x")
 
-        cpf_status_text = (
-            f"🪪 CPF: {self.current_user.masked_cpf}"
-            if self.current_user.has_cpf
-            else "⚠️ CPF não cadastrado"
-        )
-        cpf_status_color = (
-            config.COLORS["text_muted"]
-            if self.current_user.has_cpf
-            else config.COLORS["warning"]
-        )
+        self._refresh_user_avatar()
+
+        is_admin_missing_cpf = self.current_user.is_admin and not self.current_user.has_cpf
+        if self.current_user.has_cpf:
+            cpf_status_text = f"🪪 CPF: {self.current_user.masked_cpf}"
+            cpf_status_color = config.COLORS["text_muted"]
+        elif is_admin_missing_cpf:
+            cpf_status_text = "⚠️ CPF obrigatório pendente"
+            cpf_status_color = config.COLORS["warning"]
+        else:
+            cpf_status_text = "🪪 CPF: Não informado"
+            cpf_status_color = config.COLORS["text_muted"]
+
         self.lbl_cpf_status = ctk.CTkLabel(
             self.user_card,
             text=cpf_status_text,
-            font=ctk.CTkFont(size=10, weight="bold" if not self.current_user.has_cpf else "normal"),
+            font=ctk.CTkFont(size=10, weight="bold" if is_admin_missing_cpf else "normal"),
             text_color=cpf_status_color,
             anchor="w",
         )
@@ -852,13 +947,13 @@ class MainWindow(ctk.CTk):
 
         self.btn_register_cpf = ctk.CTkButton(
             self.user_card,
-            text="🪪 Cadastrar CPF",
+            text="🪪 Cadastrar CPF" if is_admin_missing_cpf else "🪪 Informar CPF (opcional)",
             height=26,
             corner_radius=6,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            fg_color=config.COLORS["warning"],
-            hover_color=config.COLORS["warning_hover"],
-            text_color="#FFFFFF",
+            font=ctk.CTkFont(size=11, weight="bold" if is_admin_missing_cpf else "normal"),
+            fg_color=config.COLORS["warning"] if is_admin_missing_cpf else config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["warning_hover"] if is_admin_missing_cpf else config.COLORS["primary"],
+            text_color="#FFFFFF" if is_admin_missing_cpf else config.COLORS["button_text"],
             command=self._open_register_cpf_dialog,
         )
         if not self.current_user.has_cpf:
@@ -908,6 +1003,7 @@ class MainWindow(ctk.CTk):
         self.btn_switch_user.pack(fill="x", padx=10, pady=(0, 10))
 
         self._sidebar_tooltips.extend([
+            WidgetTooltip(self.lbl_user_avatar, "Foto de perfil — clique para personalizar"),
             WidgetTooltip(self.btn_register_cpf, "Cadastrar CPF para habilitar a recuperação de senha"),
             WidgetTooltip(self.btn_pass, "Alterar Minha Senha"),
             WidgetTooltip(self.btn_logout, "Sair do Sistema"),
@@ -925,7 +1021,7 @@ class MainWindow(ctk.CTk):
             ("search", "🔍", "🔍 Pesquisa Avançada"),
             ("history", "📅", "📅 Histórico & Calendário"),
             ("import", "📥", "📥 Importar TXT"),
-            ("backup", "💾", "💾 Exportar & Backup"),
+            ("settings", "⚙️", "⚙️ Configurações"),
         ]
 
         if self.current_user.is_admin:
@@ -940,7 +1036,7 @@ class MainWindow(ctk.CTk):
                 height=42,
                 corner_radius=8,
                 anchor="w",
-                font=ctk.CTkFont(size=13, weight="bold"),
+                font=get_menu_font(),
                 fg_color="transparent",
                 text_color=config.COLORS["text_dark"],
                 hover_color=config.COLORS["card_dark_alt"],
@@ -955,7 +1051,7 @@ class MainWindow(ctk.CTk):
         self.sidebar_footer = ctk.CTkFrame(self.sidebar_scroll, fg_color="transparent")
         self.sidebar_footer.pack(fill="x", padx=6, pady=(14, 10))
 
-        is_light_theme = (str(getattr(self.current_user, "theme_preference", "dark")).lower() == "light")
+        is_light_theme = (resolve_appearance_mode(self.visual_settings) == "light")
         self.switch_theme = ctk.CTkSwitch(
             self.sidebar_footer,
             text="Modo Claro" if is_light_theme else "Modo Escuro",
@@ -976,6 +1072,20 @@ class MainWindow(ctk.CTk):
             text_color=config.COLORS["text_muted"],
         )
         self.lbl_ver.pack(anchor="w", pady=(0, 4))
+
+        self.btn_shortcuts = ctk.CTkButton(
+            self.sidebar_footer,
+            text="⌨️ Atalhos",
+            height=26,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color="transparent",
+            hover_color=config.COLORS["card_dark_alt"],
+            text_color=config.COLORS["text_dark"],
+            anchor="w",
+            command=self._open_shortcuts_dialog,
+        )
+        self.btn_shortcuts.pack(fill="x", pady=(0, 2))
 
         self.btn_whats_new = ctk.CTkButton(
             self.sidebar_footer,
@@ -1006,20 +1116,50 @@ class MainWindow(ctk.CTk):
         self.btn_check_updates.pack(fill="x")
         self._sidebar_tooltips.extend([
             WidgetTooltip(self.switch_theme, "Alternar Tema Claro / Escuro"),
+            WidgetTooltip(self.btn_shortcuts, "Ver Atalhos de Teclado do Sistema"),
             WidgetTooltip(self.btn_whats_new, "Ver Novidades e Histórico de Versões"),
             WidgetTooltip(self.btn_check_updates, "Verificar Atualização"),
         ])
 
-        # Aplica modo recolhido/expandido atual
+        # Aplica modo recolhido/expandido atual e fontes globais na barra lateral
         self._apply_sidebar_mode()
+        apply_global_fonts_to_tree(self.sidebar, self.visual_settings)
 
         # 2. Container de Conteúdo Principal
         self.content_frame = ctk.CTkFrame(
             self,
             corner_radius=0,
-            fg_color="transparent",
+            fg_color=config.COLORS["bg_dark"],
         )
         self.content_frame.grid(row=0, column=1, sticky="nsew")
+
+    def _refresh_user_avatar(self):
+        """Atualiza a foto de perfil (ou avatar padrão) exibida no card do usuário."""
+        if not self.current_user or not hasattr(self, "lbl_user_avatar"):
+            return
+        try:
+            if not self.lbl_user_avatar.winfo_exists():
+                return
+            photo_path = str(self.visual_settings.get("foto_perfil", "") or "")
+            accent = str(self.visual_settings.get("cor_destaque", "#2563EB") or "#2563EB")
+            img_exp, _ = load_profile_avatar_ctk_image(
+                photo_path,
+                full_name=self.current_user.full_name,
+                size=42,
+                accent_hex=accent,
+            )
+            img_col, _ = load_profile_avatar_ctk_image(
+                photo_path,
+                full_name=self.current_user.full_name,
+                size=36,
+                accent_hex=accent,
+            )
+            self._user_avatar_expanded_img = img_exp
+            self._user_avatar_collapsed_img = img_col
+            target_img = img_col if self.sidebar_collapsed else img_exp
+            self.lbl_user_avatar.configure(image=target_img, text="")
+        except Exception:
+            pass
 
     def _update_sidebar_scrollbar(self):
         """Mostra a barra de rolagem fina apenas quando o conteúdo não couber na altura da tela."""
@@ -1056,30 +1196,37 @@ class MainWindow(ctk.CTk):
         self.btn_toggle_sidebar.pack_forget()
         if collapsed:
             self.lbl_logo.pack_forget()
-            self.lbl_app.pack_forget()
+            self.brand_text_frame.pack_forget()
             self.btn_toggle_sidebar.configure(text="▶", width=44)
             self.btn_toggle_sidebar.pack(anchor="center")
         else:
             self.lbl_logo.pack_forget()
-            self.lbl_app.pack_forget()
+            self.brand_text_frame.pack_forget()
             self.lbl_logo.pack(side="left", padx=(4, 8))
-            self.lbl_app.pack(side="left", fill="x", expand=True)
+            self.brand_text_frame.pack(side="left", fill="x", expand=True)
             self.btn_toggle_sidebar.configure(text="◀", width=28)
             self.btn_toggle_sidebar.pack(side="right", padx=(2, 0))
 
         # Card do usuário
         has_cpf = bool(self.current_user and self.current_user.has_cpf)
+        is_admin_missing_cpf = bool(self.current_user and self.current_user.is_admin and not has_cpf)
         if collapsed:
-            self.lbl_user_name.pack_forget()
-            self.lbl_role.pack_forget()
+            self.user_identity_frame.pack_forget()
+            self.lbl_user_avatar.pack_forget()
+            self.user_text_box.pack_forget()
             self.lbl_cpf_status.pack_forget()
             self.btn_register_cpf.pack_forget()
             self.user_actions.pack_forget()
             self.btn_switch_user.pack_forget()
 
-            if not has_cpf:
+            if self._user_avatar_collapsed_img is not None:
+                self.lbl_user_avatar.configure(image=self._user_avatar_collapsed_img, text="")
+            self.lbl_user_avatar.pack(anchor="center", pady=(4, 0))
+            self.user_identity_frame.pack(fill="x", padx=2, pady=(4, 2))
+
+            if is_admin_missing_cpf:
                 self.btn_register_cpf.configure(text="🪪", width=44)
-                self.btn_register_cpf.pack(padx=4, pady=(6, 2))
+                self.btn_register_cpf.pack(padx=4, pady=(4, 2))
 
             self.btn_pass.pack_forget()
             self.btn_logout.pack_forget()
@@ -1087,23 +1234,31 @@ class MainWindow(ctk.CTk):
             self.btn_logout.configure(text="🚪", width=44)
             self.btn_pass.pack(pady=(4, 2))
             self.btn_logout.pack(pady=(0, 2))
-            self.user_actions.pack(fill="x", padx=4, pady=(6, 4))
+            self.user_actions.pack(fill="x", padx=4, pady=(4, 4))
 
             self.btn_switch_user.configure(text="🔄", width=44)
             self.btn_switch_user.pack(padx=4, pady=(0, 6))
         else:
-            self.lbl_user_name.pack_forget()
-            self.lbl_role.pack_forget()
+            self.user_identity_frame.pack_forget()
+            self.lbl_user_avatar.pack_forget()
+            self.user_text_box.pack_forget()
             self.lbl_cpf_status.pack_forget()
             self.btn_register_cpf.pack_forget()
             self.user_actions.pack_forget()
             self.btn_switch_user.pack_forget()
 
-            self.lbl_user_name.pack(fill="x", padx=12, pady=(10, 2))
-            self.lbl_role.pack(fill="x", padx=12, pady=(0, 2))
+            if self._user_avatar_expanded_img is not None:
+                self.lbl_user_avatar.configure(image=self._user_avatar_expanded_img, text="")
+            self.lbl_user_avatar.pack(side="left", padx=(0, 8))
+            self.user_text_box.pack(side="left", fill="x", expand=True)
+            self.user_identity_frame.pack(fill="x", padx=10, pady=(10, 4))
+
             self.lbl_cpf_status.pack(fill="x", padx=12, pady=(0, 6))
             if not has_cpf:
-                self.btn_register_cpf.configure(text="🪪 Cadastrar CPF", width=180)
+                self.btn_register_cpf.configure(
+                    text="🪪 Cadastrar CPF" if is_admin_missing_cpf else "🪪 Informar CPF (opcional)",
+                    width=180,
+                )
                 self.btn_register_cpf.pack(fill="x", padx=10, pady=(0, 6))
 
             self.btn_pass.pack_forget()
@@ -1124,7 +1279,7 @@ class MainWindow(ctk.CTk):
                 btn.configure(text=icon, width=44, anchor="center", font=ctk.CTkFont(size=16))
                 btn.pack_configure(fill="none", anchor="center", pady=3)
             else:
-                btn.configure(text=label, width=180, anchor="w", font=ctk.CTkFont(size=13, weight="bold"))
+                btn.configure(text=label, width=180, anchor="w", font=get_menu_font())
                 btn.pack_configure(fill="x", anchor="w", pady=3)
 
         # Rodapé
@@ -1134,6 +1289,8 @@ class MainWindow(ctk.CTk):
             self.switch_theme.pack_configure(anchor="center")
             self.lbl_ver.configure(text=f"v{config.APP_VERSION}")
             self.lbl_ver.pack_configure(anchor="center")
+            self.btn_shortcuts.configure(text="⌨️", width=44, anchor="center")
+            self.btn_shortcuts.pack_configure(fill="none", anchor="center")
             self.btn_whats_new.configure(text="✨", width=44, anchor="center")
             self.btn_whats_new.pack_configure(fill="none", anchor="center")
             self.btn_check_updates.configure(text="🔄", width=44, anchor="center")
@@ -1143,6 +1300,8 @@ class MainWindow(ctk.CTk):
             self.switch_theme.pack_configure(anchor="w")
             self.lbl_ver.configure(text=f"v{config.APP_VERSION} • Windows")
             self.lbl_ver.pack_configure(anchor="w")
+            self.btn_shortcuts.configure(text="⌨️ Atalhos", width=180, anchor="w")
+            self.btn_shortcuts.pack_configure(fill="x", anchor="w")
             self.btn_whats_new.configure(text="✨ Novidades", width=180, anchor="w")
             self.btn_whats_new.pack_configure(fill="x", anchor="w")
             self.btn_check_updates.configure(text="🔄 Verificar Atualização", width=180, anchor="w")
@@ -1151,25 +1310,106 @@ class MainWindow(ctk.CTk):
         self.update_idletasks()
         self.after(20, self._update_sidebar_scrollbar)
 
+    def _open_shortcuts_dialog(self):
+        """Abre a janela informativa centralizada com todos os atalhos de teclado do sistema."""
+        try:
+            if self._shortcuts_dialog is not None and self._shortcuts_dialog.winfo_exists():
+                self._shortcuts_dialog.lift()
+                self._shortcuts_dialog.focus_force()
+                return self._shortcuts_dialog
+        except Exception:
+            self._shortcuts_dialog = None
+        self._shortcuts_dialog = ShortcutsDialog(self)
+        return self._shortcuts_dialog
+
     def _open_whats_new_dialog(self):
         """Abre a janela dedicada com as novidades e histórico de versões (CHANGELOG.md)."""
         WhatsNewDialog(self)
 
+    def apply_visual_settings(self, settings_dict: dict, persisted: bool = False):
+        """
+        Aplica tema, cores, fontes e foto de perfil imediatamente em toda a janela principal
+        e na tela ativa, preservando a categoria aberta em Configurações sem perder dados.
+        """
+        self.visual_settings = apply_visual_settings_globally(settings_dict, apply_ctk_mode=True)
+        if persisted and self.current_user:
+            self.current_user.theme_preference = resolve_appearance_mode(self.visual_settings)
+
+        # Preserva o estado da tela de Configurações caso ela seja a tela ativa
+        settings_state = None
+        if isinstance(self.active_view, SettingsView):
+            settings_state = {
+                "section": self.active_view.active_section,
+                "draft_override": dict(self.active_view.draft_settings),
+                "saved_snapshot_override": dict(self.active_view._saved_snapshot),
+                "preview_active": bool(self.active_view._preview_applied_to_window),
+            }
+            # Evita disparar confirmação de descarte durante a reconstrução controlada
+            self.active_view._preview_applied_to_window = False
+            self.active_view._saved_snapshot = dict(self.active_view.draft_settings)
+
+        target_view = self._current_view_name or "diary"
+        self._build_main_layout()
+
+        if settings_state is not None:
+            self.navigate_to("settings", **settings_state)
+        else:
+            self.navigate_to(target_view)
+
+    def _on_backup_data_restored(self):
+        """Recarrega as configurações visuais e o Diário após restaurar um backup SQLite."""
+        self._clear_cached_diary_view()
+        if self.current_user:
+            restored_cfg = self.settings_service.get_settings(
+                self.current_user.id,
+                fallback_theme_preference=getattr(self.current_user, "theme_preference", None),
+            )
+            self.visual_settings = apply_visual_settings_globally(
+                restored_cfg.to_dict(), apply_ctk_mode=True
+            )
+            self._build_main_layout()
+        self.navigate_to("diary")
+
     def _toggle_theme(self):
         if self.switch_theme.get():
             new_theme = "dark"
-            ctk.set_appearance_mode("dark")
             if not self.sidebar_collapsed:
                 self.switch_theme.configure(text="Modo Escuro")
         else:
             new_theme = "light"
-            ctk.set_appearance_mode("light")
             if not self.sidebar_collapsed:
                 self.switch_theme.configure(text="Modo Claro")
 
         if self.current_user:
             self.current_user.theme_preference = new_theme
-            self.auth_service.update_theme_preference(self.current_user.id, new_theme)
+            saved = self.settings_service.sync_quick_theme_switch(self.current_user.id, new_theme)
+            if saved is not None:
+                self.visual_settings = apply_visual_settings_globally(
+                    saved.to_dict(), apply_ctk_mode=True
+                )
+            else:
+                self.auth_service.update_theme_preference(self.current_user.id, new_theme)
+                ctk.set_appearance_mode(new_theme)
+        else:
+            ctk.set_appearance_mode(new_theme)
+
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+            if hasattr(self, "content_frame") and self.content_frame.winfo_exists():
+                self.content_frame.configure(fg_color=config.COLORS["bg_dark"])
+            if hasattr(self, "sidebar") and self.sidebar.winfo_exists():
+                self.sidebar.configure(
+                    fg_color=config.COLORS["sidebar"],
+                    border_color=config.COLORS["border_dark"],
+                )
+            if hasattr(self, "user_card") and self.user_card.winfo_exists():
+                self.user_card.configure(
+                    fg_color=config.COLORS["card_dark"],
+                    border_color=config.COLORS["border_dark"],
+                )
+            self._refresh_user_avatar()
+        except Exception:
+            pass
 
         if self.active_view and hasattr(self.active_view, "txt_content"):
             try:
@@ -1181,8 +1421,12 @@ class MainWindow(ctk.CTk):
                 if self._cached_diary_view.winfo_exists():
                     configure_syntax_tags(self._cached_diary_view.txt_content._textbox, force=True)
                     self._cached_diary_view._spell_tag_mode = None
+                    self._cached_diary_view.refresh_theme()
             except Exception:
                 pass
+        if isinstance(self.active_view, SettingsView):
+            self.apply_visual_settings(self.visual_settings, persisted=True)
+            return
         if self.active_view and hasattr(self.active_view, "refresh_theme"):
             try:
                 self.active_view.refresh_theme()
@@ -1190,10 +1434,15 @@ class MainWindow(ctk.CTk):
                 pass
 
     def _prompt_missing_cpf_if_needed(self, force: bool = False):
-        """Solicita o cadastro de CPF no acesso de usuários existentes que ainda não possuem CPF."""
+        """Solicita o cadastro de CPF no acesso apenas para Administradores que ainda não possuem CPF."""
         self._cpf_prompt_job = None
         try:
-            if not self.winfo_exists() or not self.current_user or self.current_user.has_cpf:
+            if (
+                not self.winfo_exists()
+                or not self.current_user
+                or not self.current_user.is_admin
+                or self.current_user.has_cpf
+            ):
                 return
             if not force and not self.winfo_ismapped():
                 return
@@ -1232,18 +1481,33 @@ class MainWindow(ctk.CTk):
             return
         try:
             if hasattr(self, "lbl_cpf_status") and self.lbl_cpf_status.winfo_exists():
+                is_admin_missing_cpf = self.current_user.is_admin and not self.current_user.has_cpf
                 if self.current_user.has_cpf:
                     self.lbl_cpf_status.configure(
                         text=f"🪪 CPF: {self.current_user.masked_cpf}",
                         font=ctk.CTkFont(size=10, weight="normal"),
                         text_color=config.COLORS["text_muted"],
                     )
-                else:
+                elif is_admin_missing_cpf:
                     self.lbl_cpf_status.configure(
-                        text="⚠️ CPF não cadastrado",
+                        text="⚠️ CPF obrigatório pendente",
                         font=ctk.CTkFont(size=10, weight="bold"),
                         text_color=config.COLORS["warning"],
                     )
+                else:
+                    self.lbl_cpf_status.configure(
+                        text="🪪 CPF: Não informado",
+                        font=ctk.CTkFont(size=10, weight="normal"),
+                        text_color=config.COLORS["text_muted"],
+                    )
+            if hasattr(self, "btn_register_cpf") and self.btn_register_cpf.winfo_exists():
+                is_admin_missing_cpf = self.current_user.is_admin and not self.current_user.has_cpf
+                self.btn_register_cpf.configure(
+                    font=ctk.CTkFont(size=11, weight="bold" if is_admin_missing_cpf else "normal"),
+                    fg_color=config.COLORS["warning"] if is_admin_missing_cpf else config.COLORS["card_dark_alt"],
+                    hover_color=config.COLORS["warning_hover"] if is_admin_missing_cpf else config.COLORS["primary"],
+                    text_color="#FFFFFF" if is_admin_missing_cpf else config.COLORS["button_text"],
+                )
             self._apply_sidebar_mode()
         except Exception:
             pass
@@ -1483,9 +1747,13 @@ class MainWindow(ctk.CTk):
             if not self.active_view.confirm_discard_if_unsaved():
                 return
 
+        # Compatibilidade: 'backup' abre diretamente a seção 'Backup e Restauração' em Configurações
+        resolved_nav_key = "settings" if view_name in ("settings", "backup") else view_name
+        self._current_view_name = resolved_nav_key
+
         # Atualiza destaques nos botões da barra lateral
         for key, btn in self.nav_buttons.items():
-            if key == view_name:
+            if key == resolved_nav_key:
                 btn.configure(
                     fg_color=config.COLORS["primary"],
                     hover_color=config.COLORS["primary_hover"],
@@ -1617,14 +1885,26 @@ class MainWindow(ctk.CTk):
             )
             self.active_view.pack(fill="both", expand=True)
 
-        elif view_name == "backup":
-            self.active_view = BackupView(
+        elif view_name in ("settings", "backup"):
+            initial_sec = kwargs.get("section") or ("backup" if view_name == "backup" else "appearance")
+            self.active_view = SettingsView(
                 self.content_frame,
                 current_user=self.current_user,
+                settings_service=self.settings_service,
                 backup_service=self.backup_service,
                 diary_service=self.diary_service,
                 spell_service=self.spell_service,
-                on_data_restored=lambda: (self._clear_cached_diary_view(), self.navigate_to("diary")),
+                on_apply_settings=self.apply_visual_settings,
+                on_data_restored=self._on_backup_data_restored,
+                on_open_change_password=self._open_change_password_dialog,
+                on_open_register_cpf=self._open_register_cpf_dialog,
+                on_open_shortcuts=self._open_shortcuts_dialog,
+                on_open_whats_new=self._open_whats_new_dialog,
+                on_check_updates=self._check_updates_manually,
+                initial_section=initial_sec,
+                draft_override=kwargs.get("draft_override"),
+                saved_snapshot_override=kwargs.get("saved_snapshot_override"),
+                preview_active=bool(kwargs.get("preview_active", False)),
             )
             self.active_view.pack(fill="both", expand=True)
 
@@ -1640,6 +1920,18 @@ class MainWindow(ctk.CTk):
                 auth_service=self.auth_service,
             )
             self.active_view.pack(fill="both", expand=True)
+
+        # Aplica globalmente as fontes configuradas e cores de seleção apenas se ainda não aplicadas nesta view
+        if self.active_view is not None:
+            try:
+                vis_sig = tuple(sorted(self.visual_settings.items()))
+                if getattr(self.active_view, "_applied_visual_sig", None) != vis_sig:
+                    apply_global_fonts_to_tree(self.active_view, self.visual_settings)
+                    if hasattr(self.active_view, "refresh_theme"):
+                        self.active_view.refresh_theme()
+                    self.active_view._applied_visual_sig = vis_sig
+            except Exception:
+                pass
 
     def _open_diary_from_search(self, date_iso: str, user_id: Optional[int] = None):
         self.navigate_to("diary", date_iso=date_iso, user_id=user_id)

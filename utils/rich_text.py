@@ -21,6 +21,14 @@ from utils.editor_history import (
     commit_history_before_action,
     record_history_after_action,
 )
+from utils.multilevel_list import (
+    MultilevelListController,
+    TAG_LIST_LEVEL_PREFIX,
+)
+from utils.theme_manager import (
+    apply_theme_to_textbox,
+    get_note_font_defaults,
+)
 
 
 AVAILABLE_FONTS: List[str] = [
@@ -74,8 +82,9 @@ class RichTextController:
         self,
         ctk_textbox: ctk.CTkTextbox,
         on_change_callback: Optional[Callable[[], None]] = None,
-        default_family: str = DEFAULT_FONT_FAMILY,
-        default_size: int = DEFAULT_FONT_SIZE,
+        default_family: Optional[str] = None,
+        default_size: Optional[int] = None,
+        default_weight: Optional[str] = None,
     ):
         self.ctk_textbox = ctk_textbox
         self.tb = ctk_textbox._textbox
@@ -84,18 +93,30 @@ class RichTextController:
         # Expõe o controlador no CTkTextbox para integração com o EditorHistoryManager
         self.ctk_textbox._rich_text = self
 
-        self.default_family = default_family
-        self.default_size = int(default_size)
-        self.base_family = default_family
-        self.base_size = int(default_size)
+        cfg_fam, cfg_sz, cfg_wt = get_note_font_defaults()
+        resolved_family = default_family if default_family is not None else (cfg_fam or DEFAULT_FONT_FAMILY)
+        resolved_size = int(default_size) if default_size is not None else int(cfg_sz or DEFAULT_FONT_SIZE)
+        resolved_weight = (
+            default_weight
+            if default_weight in ("normal", "bold")
+            else (cfg_wt if cfg_wt in ("normal", "bold") else "normal")
+        )
+
+        self.default_family = resolved_family
+        self.default_size = resolved_size
+        self.default_weight = resolved_weight
+        self.base_family = resolved_family
+        self.base_size = resolved_size
+        self.base_weight = resolved_weight
         # Guarda a última fonte base aplicada no widget para evitar reflows redundantes
-        self._applied_base_font: Tuple[str, int] = (default_family, int(default_size))
+        self._applied_base_font: Tuple[str, int, str] = ("", 0, "")
 
         # Estados de digitação quando não há texto selecionado
         self.typing_bold = False
         self.typing_italic = False
         self.typing_underline = False
         self.typing_overstrike = False
+        self.active_list_kind: Optional[str] = None
 
         # Referências opcionais aos widgets da barra de ferramentas para sincronização visual
         self._combo_font: Optional[ctk.CTkComboBox] = None
@@ -104,6 +125,10 @@ class RichTextController:
         self._btn_italic: Optional[ctk.CTkButton] = None
         self._btn_underline: Optional[ctk.CTkButton] = None
         self._btn_overstrike: Optional[ctk.CTkButton] = None
+        self._btn_list_numbered: Optional[ctk.CTkButton] = None
+        self._btn_list_bullet: Optional[ctk.CTkButton] = None
+        self._btn_list_indent: Optional[ctk.CTkButton] = None
+        self._btn_list_outdent: Optional[ctk.CTkButton] = None
 
         self._font_cache: Dict[Tuple[str, int, bool, bool, float], tkfont.Font] = {}
         self._configured_comp_tags: Dict[str, Tuple[str, int, bool, bool, float]] = {}
@@ -111,6 +136,7 @@ class RichTextController:
         self._last_btn_states: Dict[int, bool] = {}
 
         self._setup_static_tags()
+        self._apply_base_font(force=True)
         try:
             # Preserva a seleção visual ('sel') mesmo ao clicar em comboboxes/botões da barra
             self.tb.configure(exportselection=False)
@@ -118,6 +144,13 @@ class RichTextController:
             pass
         self._install_insert_hook()
         self._bind_events()
+
+        # Controlador integrado de listas multiníveis (numeradas e com marcadores)
+        self.list_controller = MultilevelListController(
+            self.ctk_textbox,
+            self,
+            on_change_callback=self.on_change_callback,
+        )
 
     def attach_toolbar_widgets(
         self,
@@ -127,6 +160,10 @@ class RichTextController:
         btn_italic: Optional[ctk.CTkButton] = None,
         btn_underline: Optional[ctk.CTkButton] = None,
         btn_overstrike: Optional[ctk.CTkButton] = None,
+        btn_list_numbered: Optional[ctk.CTkButton] = None,
+        btn_list_bullet: Optional[ctk.CTkButton] = None,
+        btn_list_indent: Optional[ctk.CTkButton] = None,
+        btn_list_outdent: Optional[ctk.CTkButton] = None,
     ):
         """Vincula os controles visuais da barra de ferramentas para refletir o estado ativo."""
         self._combo_font = combo_font
@@ -135,6 +172,16 @@ class RichTextController:
         self._btn_italic = btn_italic
         self._btn_underline = btn_underline
         self._btn_overstrike = btn_overstrike
+        self._btn_list_numbered = btn_list_numbered
+        self._btn_list_bullet = btn_list_bullet
+        self._btn_list_indent = btn_list_indent
+        self._btn_list_outdent = btn_list_outdent
+        self.list_controller.attach_toolbar_widgets(
+            btn_numbered=btn_list_numbered,
+            btn_bullet=btn_list_bullet,
+            btn_indent=btn_list_indent,
+            btn_outdent=btn_list_outdent,
+        )
         self._last_btn_states.clear()
         self.sync_toolbar_state()
 
@@ -233,16 +280,51 @@ proc {w} {{cmd args}} {{
         return self._font_cache[key]
 
     def _apply_base_font(self, force: bool = False):
-        target = (self.base_family, int(self.base_size))
+        target = (self.base_family, int(self.base_size), self.base_weight)
         if not force and self._applied_base_font == target:
             return
         try:
             self.ctk_textbox.configure(
-                font=ctk.CTkFont(family=self.base_family, size=int(self.base_size))
+                font=ctk.CTkFont(
+                    family=self.base_family,
+                    size=int(self.base_size),
+                    weight=self.base_weight,
+                )
             )
+            apply_theme_to_textbox(self.ctk_textbox)
             self._applied_base_font = target
         except Exception:
             pass
+
+    def apply_default_note_font(self, family: str, size: int, weight: str = "normal"):
+        """
+        Atualiza ao vivo a fonte padrão das anotações a partir das Configurações do usuário.
+        Se a nota atual usa o padrão anterior, aplica imediatamente sem alterar o conteúdo salvo.
+        """
+        old_def = (self.default_family, self.default_size, self.default_weight)
+        was_using_default = (self.base_family, self.base_size, self.base_weight) == old_def
+
+        self.default_family = family or DEFAULT_FONT_FAMILY
+        self.default_size = max(8, min(72, int(size)))
+        self.default_weight = "bold" if weight == "bold" else "normal"
+
+        if self.default_family not in AVAILABLE_FONTS:
+            AVAILABLE_FONTS.append(self.default_family)
+        if self._combo_font is not None and self._combo_font.winfo_exists():
+            try:
+                self._combo_font.configure(values=list(AVAILABLE_FONTS))
+            except Exception:
+                pass
+
+        if was_using_default:
+            self.base_family = self.default_family
+            self.base_size = self.default_size
+            self.base_weight = self.default_weight
+            self._apply_base_font(force=True)
+            self._recompute_composite_fonts("1.0", "end-1c")
+            self.sync_toolbar_state()
+        else:
+            apply_theme_to_textbox(self.ctk_textbox)
 
     def _is_editable(self) -> bool:
         try:
@@ -443,6 +525,21 @@ proc {w} {{cmd args}} {{
     def toggle_overstrike(self):
         self._toggle_flag(TAG_OVERSTRIKE, "typing_overstrike", recompute_font=False)
 
+    def toggle_numbered_list(self):
+        self.list_controller.toggle_numbered_list()
+
+    def toggle_bullet_list(self):
+        self.list_controller.toggle_bullet_list()
+
+    def indent_list(self):
+        self.list_controller.indent_list(from_keyboard=False)
+
+    def outdent_list(self):
+        self.list_controller.outdent_list(from_keyboard=False)
+
+    def on_after_paste(self, renumber: bool = True):
+        self.list_controller.on_after_paste(renumber=renumber)
+
     def _toggle_flag(self, tag_name: str, typing_attr: str, recompute_font: bool):
         if not self._is_editable():
             return
@@ -609,6 +706,23 @@ proc {w} {{cmd args}} {{
                     except ValueError:
                         pass
 
+            # No fim da linha/documento, o Tk não estende tags automaticamente ao caractere inserido.
+            # Herda rt_family::* / rt_size::* do caractere imediatamente anterior na mesma linha
+            # (essencial para manter Consolas ao digitar após Enter em blocos SQL).
+            pre_line, pre_col = _idx_to_tuple(pre)
+            if pre_col > 0 and (fam == self.base_family or sz == self.base_size):
+                prev_tags = tb.tag_names(f"{pre_line}.{pre_col - 1}")
+                for t in prev_tags:
+                    if fam == self.base_family and t.startswith(TAG_FAMILY_PREFIX):
+                        fam = t[len(TAG_FAMILY_PREFIX):]
+                        tb.tag_add(t, pre, post)
+                    elif sz == self.base_size and t.startswith(TAG_SIZE_PREFIX):
+                        try:
+                            sz = int(t[len(TAG_SIZE_PREFIX):])
+                            tb.tag_add(t, pre, post)
+                        except ValueError:
+                            pass
+
             needs_comp = (
                 fam != self.base_family
                 or sz != self.base_size
@@ -685,6 +799,8 @@ proc {w} {{cmd args}} {{
             self.typing_italic = is_italic
             self.typing_underline = is_under
             self.typing_overstrike = is_strike
+            list_kind, _list_lvl = self.list_controller.get_cursor_list_state()
+            self.active_list_kind = list_kind
 
             if self._combo_font is not None and self._combo_font.winfo_exists():
                 if self._combo_font.get() != fam:
@@ -703,6 +819,8 @@ proc {w} {{cmd args}} {{
             (self._btn_italic, self.typing_italic),
             (self._btn_underline, self.typing_underline),
             (self._btn_overstrike, self.typing_overstrike),
+            (self._btn_list_numbered, self.active_list_kind == "numbered"),
+            (self._btn_list_bullet, self.active_list_kind == "bullet"),
         ]
         for btn, active in mapping:
             if btn is None:
@@ -742,15 +860,17 @@ proc {w} {{cmd args}} {{
         """Limpa todas as tags de formatação rica e restaura fonte/tamanho padrão."""
         self.base_family = self.default_family
         self.base_size = self.default_size
+        self.base_weight = self.default_weight
         self.typing_bold = False
         self.typing_italic = False
         self.typing_underline = False
         self.typing_overstrike = False
+        self.active_list_kind = None
 
         try:
             for tag in self.tb.tag_names():
                 if tag in (TAG_BOLD, TAG_ITALIC, TAG_UNDERLINE, TAG_OVERSTRIKE) or tag.startswith(
-                    (TAG_FAMILY_PREFIX, TAG_SIZE_PREFIX, TAG_COMP_PREFIX)
+                    (TAG_FAMILY_PREFIX, TAG_SIZE_PREFIX, TAG_COMP_PREFIX, TAG_LIST_LEVEL_PREFIX)
                 ):
                     self.tb.tag_remove(tag, "1.0", "end")
         except Exception:
@@ -831,6 +951,7 @@ proc {w} {{cmd args}} {{
         try:
             self.base_family = self.default_family
             self.base_size = self.default_size
+            self.base_weight = self.default_weight
             self.typing_bold = False
             self.typing_italic = False
             self.typing_underline = False
@@ -839,7 +960,7 @@ proc {w} {{cmd args}} {{
             # Limpa apenas tags de formatação existentes
             for tag in self.tb.tag_names():
                 if tag in (TAG_BOLD, TAG_ITALIC, TAG_UNDERLINE, TAG_OVERSTRIKE) or tag.startswith(
-                    (TAG_FAMILY_PREFIX, TAG_SIZE_PREFIX, TAG_COMP_PREFIX)
+                    (TAG_FAMILY_PREFIX, TAG_SIZE_PREFIX, TAG_COMP_PREFIX, TAG_LIST_LEVEL_PREFIX)
                 ):
                     self.tb.tag_remove(tag, "1.0", "end")
 
@@ -849,6 +970,7 @@ proc {w} {{cmd args}} {{
                 if img_mgr is not None:
                     img_mgr.clear(release_pending=False)
                 self._apply_base_font()
+                self.list_controller.apply_visual_indents()
                 return
 
             data = json.loads(formatting_json)
@@ -856,6 +978,7 @@ proc {w} {{cmd args}} {{
                 if img_mgr is not None:
                     img_mgr.clear(release_pending=False)
                 self._apply_base_font()
+                self.list_controller.apply_visual_indents()
                 return
 
             fam = data.get("font_family")
@@ -916,6 +1039,7 @@ proc {w} {{cmd args}} {{
 
             if batches:
                 self._recompute_composite_fonts("1.0", "end-1c")
+            self.list_controller.apply_visual_indents()
         except Exception:
             pass
         finally:

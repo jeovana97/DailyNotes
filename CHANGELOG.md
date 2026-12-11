@@ -7,6 +7,45 @@ e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/p
 
 ---
 
+## [1.11.0] - 2026-12-11
+### Added
+- **Nova tela unificada de "Configurações" e Personalização completa do aplicativo:**
+  - Menu principal **"💾 Exportar & Backup"** renomeado para **"⚙️ Configurações"** (`views/main_window.py`) com a nova tela dedicada `SettingsView` (`views/settings_view.py`) organizada em 6 categorias com separadores: **Aparência e Temas**, **Cores Personalizadas**, **Fontes e Textos**, **Foto de Perfil**, **Backup e Restauração** e **Outras Configurações**.
+  - **11 temas disponíveis** (`utils/theme_manager.py`): *Claro (padrão)*, *Escuro*, *Azul*, *Roxo*, *Lilás*, *Rosa*, *Vermelho*, *Amarelo*, *Laranja*, *Verde* e *Personalizado*, com pré-visualização instantânea antes de aplicar ou salvar.
+  - **Personalização individual das 7 cores da interface** (fundo da janela, painéis, menus, botões, textos, destaque/seleção e bordas/divisórias) via seletor nativo de cores ou código hexadecimal `#RRGGBB`, com cálculo automático de contraste e aviso de legibilidade.
+  - **Personalização de fontes**: detecção das fontes instaladas no Windows com filtro de busca e escolha de família, tamanho e estilo (*Normal* ou *Negrito*) para **fonte geral do aplicativo**, **fonte e tamanho da área de anotações** e **tamanho dos menus e botões**, com aplicação imediata via botão **Aplicar**.
+  - **Foto de perfil**: seleção de imagem **JPG, JPEG ou PNG** com validação, prévia circular, substituição e remoção (retornando ao avatar circular padrão com iniciais), exibida na área de identificação do usuário na barra lateral (expandida e recolhida) armazenando apenas o caminho do arquivo sem duplicação e com fallback seguro caso o arquivo seja removido.
+  - **Persistência em SQLite (`CONFIGURACOES`)**: criada a tabela `CONFIGURACOES` (`database/schema.py`, `database/migrations.py`) e o serviço `SettingsService` (`services/settings_service.py`) com unicidade garantida por usuário (`UNIQUE(USER_ID)`), carregamento automático na inicialização/login, inclusão natural no backup/restauração e botões **Pré-visualizar**, **Aplicar**, **Salvar Configurações**, **Restaurar Padrão** (restaura apenas configurações visuais sem apagar anotações ou dados) e **Cancelar**.
+- **Suporte completo a Listas Multiníveis nos editores de anotações:**
+  - Criado o motor `MultilevelListController` (`utils/multilevel_list.py`) integrado ao **Diário do Dia**, **Notas & Pastas** e janelas de leitura/edição (`utils/rich_text.py`, `views/diary_view.py`, `views/notes_view.py`, `views/components/dialogs.py`), suportando listas numeradas hierárquicas automáticas (`1.`, `1.1.`, `1.1.1.`, `1.2.`, `2.`, ...) e listas com marcadores multiníveis (`•`, `◦`, `▪`, `▫`).
+  - Atalhos e controles dedicados: **`Tab`** (avançar nível), **`Shift + Tab`** (retornar nível), **`Enter`** (continuar/recuar/encerrar), **`Shift + Enter`** (inserir parágrafo/observação entre itens sem quebrar a numeração), **`Backspace`** (recuar/converter em parágrafo) e 4 botões visuais na barra de ferramentas, preservando hierarquia, formatações ricas (`B`/`I`/`U`/`S`), persistência, `Ctrl+Z`/`Ctrl+Y` e cópia/colagem (`views/components/note_images.py`).
+- **Formatador e Identador SQL Profissional (foco Oracle) com Auto-Identação ao pressionar Enter:**
+  - Criado o motor léxico e sintático real `utils/sql_formatter.py` integrado ao botão **SQL** (`utils/syntax_highlighter.py`), aplicando alinhamento vertical (*River Alignment* estilo Oracle SQL Developer) para `SELECT`, `FROM`, `WHERE`, `AND`/`OR`, `JOIN`/`LEFT JOIN`/`INNER JOIN`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, `UNION`, `WITH` (CTEs), `UPDATE`, `DELETE`, `INSERT`, `MERGE INTO` e subconsultas aninhadas, preservando integralmente strings, Q-quoting (`q'[...]'`), comentários (`--`, `/* */`, hints `/*+ */`), parâmetros (`:P`, `&V`), operador `(+)` e funções Oracle (`DECODE`, `NVL`, `NVL2`, `TO_DATE`, `TRUNC`, `LISTAGG`).
+  - Formata apenas o trecho selecionado ou detecta seletivamente os blocos SQL em notas mistas (sem alterar textos em português, formatações ricas, listas ou imagens inline), aplicando fonte monoespaçada `Consolas` persistente no `formatting_json` e suporte completo a `Ctrl+Z`/`Ctrl+Y`.
+  - **Auto-identação SQL automática ao pressionar `Enter` (`compute_sql_enter_indent`)**: mantém o alinhamento de campos após vírgula no `SELECT`, cláusulas principais, subconsultas e funções multi-linha durante a digitação, preservando a fonte `Consolas` e permitindo saída limpa com `;` ou segundo `Enter`.
+- **Atalhos de preenchimento rápido em todos os campos de data (`DD/MM/AAAA`):**
+  - Centralizadas em `utils/input_masks.py` as teclas rápidas **`A`** (amanhã), **`O`** (ontem), **`H`** (hoje), **`I`** (primeiro dia do mês atual), **`F`** (último dia do mês atual), **`Q`** (01/01 do ano atual) e **`W`** (31/12 do ano atual), considerando automaticamente dias de cada mês e anos bissextos em todos os módulos do aplicativo.
+- **Botão "⌨️ Atalhos" e janela pesquisável "Atalhos do Sistema":**
+  - Adicionado catálogo centralizado auditado (`utils/shortcuts_registry.py`), janela modal informativa com pesquisa instantânea por funcionalidade ou teclas (`views/components/shortcuts_dialog.py`) e botão **`⌨️ Atalhos`** posicionado acima de **`✨ Novidades`** na barra lateral (`views/main_window.py`).
+- **Identificação visual de ambiente de desenvolvimento ("🧪 Base de Testes"):**
+  - Exibida automaticamente abaixo de "Diário de Anotações" (barra lateral, tela de login e título da janela) exclusivamente quando executado via `python main.py` (`config.is_dev_mode()`), ausente no executável compilado de produção.
+
+### Changed
+- **Obrigatoriedade de CPF restrita ao perfil Administrador:**
+  - Ajustada a regra de validação em `services/authentication_service.py`, `views/login_view.py`, `views/users_view.py` e `views/main_window.py` para exigir CPF obrigatório apenas para usuários com perfil **Administrador**, tornando o campo opcional para usuários comuns (sem bloquear cadastro, login ou uso) e solicitando CPF na recuperação de senha somente quando cadastrado.
+- **Reorganização de Backup e Dicionário dentro de Configurações:**
+  - Adaptada `views/backup_view.py` em modo modular para reutilizar sem duplicação os painéis de Backup Manual/Automático, Restauração, Exportação em Lote TXT e Dicionário Ortográfico dentro de `SettingsView`.
+
+### Fixed
+- **Exibição e alinhamento do botão "Abrir Nota" na Pesquisa Avançada:**
+  - Corrigido o layout dos cards de resultado em `views/search_view.py` para que nomes extensos de arquivos/notas nunca sobreponham, desalinhem ou ocultem o botão **Abrir Nota**, mantendo-o sempre visível e responsivo em diferentes tamanhos de janela.
+- **Conflito entre `Backspace` e auto-identação SQL do `Enter`:**
+  - Isolados os handlers `_on_backspace_key` e `_on_return_key` em `utils/multilevel_list.py` com verificação explícita de `keysym`, garantindo que `Backspace` em comandos SQL apague apenas o caractere ou espaço anterior sem aplicar quebras de linha ou reidentação.
+- **Fallback de colagem `CF_HTML` com imagens embutidas no Windows:**
+  - Aprimorado `EditorImageManager.try_paste_from_clipboard` (`views/components/note_images.py`) para consultar o formato `HTML Format` mesmo quando `tk.clipboard_get()` retornar vazio.
+
+---
+
 ## [1.10.0] - 2026-12-07
 ### Added
 - **Suporte completo à inclusão de imagens diretamente no conteúdo das notas:**

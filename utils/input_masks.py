@@ -13,10 +13,11 @@ Recursos:
   e horários reais (00:00 a 23:59), com feedback visual de borda.
 """
 
+import calendar
 import datetime
 import os
 import re
-from typing import Callable, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 import customtkinter as ctk
 
 import config
@@ -25,6 +26,60 @@ import config
 DATE_MASK_PLACEHOLDER = "DD/MM/AAAA"
 TIME_MASK_PLACEHOLDER = "HH:MM"
 CPF_MASK_PLACEHOLDER = "000.000.000-00"
+
+# Atalhos rápidos centralizados para preenchimento automático em campos de data (DD/MM/AAAA)
+DATE_QUICK_SHORTCUTS: Dict[str, str] = {
+    "a": "Preencher com a data de amanhã.",
+    "o": "Preencher com a data de ontem.",
+    "h": "Preencher com a data de hoje.",
+    "i": "Preencher com o primeiro dia do mês atual.",
+    "f": "Preencher com o último dia do mês atual.",
+    "q": "Preencher com o primeiro dia do ano atual (01/01).",
+    "w": "Preencher com o último dia do ano atual (31/12).",
+}
+
+
+def resolve_date_shortcut(
+    key: str,
+    reference_date: Optional[datetime.date] = None,
+) -> Optional[str]:
+    """
+    Resolve um atalho rápido de preenchimento de data ('A', 'O', 'H', 'I', 'F', 'Q', 'W')
+    para uma string no formato padronizado DD/MM/AAAA, tomando `reference_date`
+    (ou a data atual do computador) como referência.
+
+    Considera automaticamente a quantidade de dias de cada mês (28/29/30/31) e anos bissextos.
+    Retorna None caso a tecla não corresponda a um atalho válido.
+    """
+    if not key:
+        return None
+    code = key.strip().lower()
+    if code not in DATE_QUICK_SHORTCUTS:
+        return None
+
+    ref = reference_date if isinstance(reference_date, datetime.date) else datetime.date.today()
+    if isinstance(ref, datetime.datetime):
+        ref = ref.date()
+
+    if code == "a":
+        target = ref + datetime.timedelta(days=1)
+    elif code == "o":
+        target = ref - datetime.timedelta(days=1)
+    elif code == "h":
+        target = ref
+    elif code == "i":
+        target = datetime.date(ref.year, ref.month, 1)
+    elif code == "f":
+        last_day = calendar.monthrange(ref.year, ref.month)[1]
+        target = datetime.date(ref.year, ref.month, last_day)
+    elif code == "q":
+        target = datetime.date(ref.year, 1, 1)
+    elif code == "w":
+        target = datetime.date(ref.year, 12, 31)
+    else:
+        return None
+
+    return target.strftime("%d/%m/%Y")
 
 _CONTROL_KEYSYMS = {
     "Left",
@@ -312,6 +367,7 @@ class MaskedEntryController:
         kind: str,
         allow_empty: bool = True,
         on_change: Optional[Callable[[str], None]] = None,
+        date_reference_provider: Optional[Callable[[], datetime.date]] = None,
     ):
         if kind not in ("date", "time", "cpf"):
             raise ValueError(f"Tipo de máscara inválido: {kind}")
@@ -320,6 +376,7 @@ class MaskedEntryController:
         self.kind = kind
         self.allow_empty = allow_empty
         self.on_change = on_change
+        self.date_reference_provider = date_reference_provider
         if kind == "date":
             self.max_digits = 8
             self.separator = "/"
@@ -462,6 +519,34 @@ class MaskedEntryController:
 
         if keysym in _CONTROL_KEYSYMS:
             return None
+
+        # Ignora edições se o campo estiver desabilitado ou somente leitura
+        try:
+            if str(self._inner.cget("state")) in ("disabled", "readonly"):
+                return None
+        except Exception:
+            pass
+
+        # --- Atalhos rápidos de preenchimento de data (A, O, H, I, F, Q, W) ---
+        # Executados somente em campos de data, sem modificadores Ctrl/Alt, aceitando
+        # maiúsculas/minúsculas e substituindo inclusive datas já preenchidas.
+        if self.kind == "date":
+            shortcut_key = ""
+            if len(char) == 1 and char.isalpha():
+                shortcut_key = char.lower()
+            elif not char and len(keysym) == 1 and keysym.isalpha():
+                shortcut_key = keysym.lower()
+            if shortcut_key in DATE_QUICK_SHORTCUTS:
+                ref_date = None
+                if self.date_reference_provider is not None:
+                    try:
+                        ref_date = self.date_reference_provider()
+                    except Exception:
+                        ref_date = None
+                resolved = resolve_date_shortcut(shortcut_key, reference_date=ref_date)
+                if resolved:
+                    self._set_text_and_cursor(resolved, len(resolved))
+                    return "break"
 
         text = self._get_real_text()
         sel_start, sel_end, has_sel = self._get_selection_or_cursor(text)
@@ -725,9 +810,16 @@ def attach_date_mask(
     entry: ctk.CTkEntry,
     allow_empty: bool = True,
     on_change: Optional[Callable[[str], None]] = None,
+    date_reference_provider: Optional[Callable[[], datetime.date]] = None,
 ) -> MaskedEntryController:
-    """Aplica a máscara padronizada 00/00/0000 (DD/MM/AAAA) a um CTkEntry."""
-    ctrl = MaskedEntryController(entry, kind="date", allow_empty=allow_empty, on_change=on_change)
+    """Aplica a máscara padronizada 00/00/0000 (DD/MM/AAAA) e atalhos rápidos de data a um CTkEntry."""
+    ctrl = MaskedEntryController(
+        entry,
+        kind="date",
+        allow_empty=allow_empty,
+        on_change=on_change,
+        date_reference_provider=date_reference_provider,
+    )
     entry._input_mask = ctrl
     return ctrl
 

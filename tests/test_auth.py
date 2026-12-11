@@ -135,16 +135,21 @@ class TestAuthenticationService(unittest.TestCase):
         cpf_maria = _make_valid_cpf("123456789")
         cpf_dup_user = _make_valid_cpf("987654321")
 
-        # Auto-cadastro sem CPF ou com CPF inválido deve falhar
+        # Auto-cadastro de usuário comum SEM CPF deve ser permitido (CPF opcional para não-admin)
         no_cpf, msg_no_cpf = self.auth_service.register_user(
             username="semcpf",
             full_name="Sem CPF",
             password="mariaPass123",
             cpf="",
         )
-        self.assertIsNone(no_cpf)
-        self.assertIn("CPF", msg_no_cpf)
+        self.assertIsNotNone(no_cpf, msg_no_cpf)
+        self.assertEqual(no_cpf.role, "user")
+        self.assertFalse(no_cpf.is_admin)
+        self.assertFalse(no_cpf.has_cpf)
+        self.assertEqual(no_cpf.masked_cpf, "")
+        self.assertIsNotNone(self.auth_service.authenticate("semcpf", "mariaPass123")[0])
 
+        # Se usuário comum preencher CPF no campo opcional, CPF inválido deve continuar sendo rejeitado
         bad_cpf, msg_bad_cpf = self.auth_service.register_user(
             username="cpfruim",
             full_name="CPF Ruim",
@@ -154,7 +159,7 @@ class TestAuthenticationService(unittest.TestCase):
         self.assertIsNone(bad_cpf)
         self.assertIn("CPF inválido", msg_bad_cpf)
 
-        # Auto-cadastro de novo usuário com CPF válido (pelo botão da tela de Login)
+        # Auto-cadastro de novo usuário comum COM CPF válido opcional
         user, msg = self.auth_service.register_user(
             username="maria",
             full_name="Maria Souza",
@@ -187,6 +192,101 @@ class TestAuthenticationService(unittest.TestCase):
         )
         self.assertIsNone(dup_c)
         self.assertNotIn("já está cadastrado", dup_c_msg.lower())
+
+    def test_cpf_required_only_for_admin_role(self):
+        """Valida que somente o perfil Administrador exige CPF obrigatório (criação e promoção)."""
+        cpf_admin1 = _make_valid_cpf("112233445")
+        cpf_admin2 = _make_valid_cpf("223344556")
+        cpf_promoted = _make_valid_cpf("334455667")
+
+        # 1. Admin inicial com require_cpf=True rejeita CPF vazio
+        bad_init, msg_init = self.auth_service.create_initial_admin(
+            "admin_sem", "Admin Sem CPF", "Admin@123", cpf="", require_cpf=True
+        )
+        self.assertIsNone(bad_init)
+        self.assertIn("obrigatório", msg_init.lower())
+
+        admin, _ = self.auth_service.create_initial_admin(
+            "admin_ok", "Admin Principal", "Admin@123", cpf=format_cpf(cpf_admin1), require_cpf=True
+        )
+        self.assertIsNotNone(admin)
+        self.assertTrue(admin.is_admin)
+        self.assertTrue(admin.has_cpf)
+
+        # 2. create_user: novo Administrador exige CPF por padrão
+        admin_no_cpf, msg_admin_no_cpf = self.auth_service.create_user(
+            creator=admin,
+            username="novo_admin_sem_cpf",
+            full_name="Novo Admin Sem CPF",
+            password="Senha@123",
+            role="admin",
+            cpf="",
+        )
+        self.assertIsNone(admin_no_cpf)
+        self.assertIn("obrigatório", msg_admin_no_cpf.lower())
+
+        # Novo Administrador com CPF válido -> sucesso
+        admin2, msg_admin2 = self.auth_service.create_user(
+            creator=admin,
+            username="novo_admin_ok",
+            full_name="Novo Admin OK",
+            password="Senha@123",
+            role="admin",
+            cpf=format_cpf(cpf_admin2),
+        )
+        self.assertIsNotNone(admin2, msg_admin2)
+        self.assertTrue(admin2.is_admin)
+        self.assertTrue(admin2.has_cpf)
+
+        # 3. create_user: usuário comum aceita CPF vazio ("") sem bloqueio
+        common_no_cpf, msg_common = self.auth_service.create_user(
+            creator=admin,
+            username="comum_sem_cpf",
+            full_name="Usuário Comum",
+            password="User@123",
+            role="user",
+            cpf="",
+        )
+        self.assertIsNotNone(common_no_cpf, msg_common)
+        self.assertFalse(common_no_cpf.is_admin)
+        self.assertFalse(common_no_cpf.has_cpf)
+        self.assertIsNotNone(self.auth_service.authenticate("comum_sem_cpf", "User@123")[0])
+
+        # Usuário comum com CPF malformado no campo opcional -> rejeitado
+        common_bad_cpf, _ = self.auth_service.create_user(
+            creator=admin,
+            username="comum_cpf_invalido",
+            full_name="Usuário CPF Inválido",
+            password="User@123",
+            role="user",
+            cpf="123.456.789-00",
+        )
+        self.assertIsNone(common_bad_cpf)
+
+        # 4. Promover usuário comum sem CPF para Administrador com require_cpf_for_admin=True -> bloqueado
+        ok_prom, msg_prom = self.auth_service.update_user_permissions(
+            requester=admin,
+            target_user_id=common_no_cpf.id,
+            role="admin",
+            can_view_all_diaries=False,
+            is_active=True,
+            require_cpf_for_admin=True,
+        )
+        self.assertFalse(ok_prom)
+        self.assertIn("obrigatório", msg_prom.lower())
+
+        # Após vincular CPF válido, a promoção para Administrador é permitida
+        updated_u, _ = self.auth_service.set_user_cpf(common_no_cpf.id, format_cpf(cpf_promoted), requester=admin)
+        self.assertIsNotNone(updated_u)
+        ok_prom2, _ = self.auth_service.update_user_permissions(
+            requester=admin,
+            target_user_id=common_no_cpf.id,
+            role="admin",
+            can_view_all_diaries=True,
+            is_active=True,
+            require_cpf_for_admin=True,
+        )
+        self.assertTrue(ok_prom2)
 
     def test_saved_login_credentials_service_and_protection(self):
         from database.connection import get_connection
@@ -479,6 +579,9 @@ class TestAuthenticationService(unittest.TestCase):
         t_blocked, m_blocked = fresh_auth.verify_password_recovery_identity("legado", cpf_user)
         self.assertIsNone(t_blocked)
         self.assertIn("aguarde", m_blocked.lower())
+        mode_locked, msg_locked = fresh_auth.check_password_recovery_requirement("legado")
+        self.assertEqual(mode_locked, "locked")
+        self.assertIn("aguarde", msg_locked.lower())
 
     def test_ui_forgot_password_and_existing_user_cpf_registration(self):
         import customtkinter as ctk
@@ -488,11 +591,12 @@ class TestAuthenticationService(unittest.TestCase):
         cpf_user = _make_valid_cpf("246813579")
         cpf_legacy = _make_valid_cpf("135792468")
 
-        # Cria usuário inicial SEM CPF (simulando conta legada pré-existente)
-        legacy_admin, _ = self.auth_service.create_initial_admin("antigo", "Usuário Antigo", "Velha@123")
+        # Cria Administrador inicial SEM CPF (simulando conta legada pré-existente)
+        legacy_admin, _ = self.auth_service.create_initial_admin("antigo", "Admin Antigo", "Velha@123")
         self.assertFalse(legacy_admin.has_cpf)
+        self.assertTrue(legacy_admin.is_admin)
 
-        # --- A) UI de auto-cadastro exige CPF + fluxo "Esqueci minha senha" na LoginView ---
+        # --- A) UI de auto-cadastro (CPF opcional para usuário comum) + fluxo condicional "Esqueci minha senha" ---
         root = ctk.CTk()
         root.withdraw()
         try:
@@ -503,26 +607,56 @@ class TestAuthenticationService(unittest.TestCase):
             # Botão "Esqueci minha senha" visível na tela de login
             self.assertTrue(hasattr(lv, "btn_forgot_password"))
 
-            # Abre auto-cadastro e tenta salvar sem CPF -> bloqueado
+            # 1. Auto-cadastro de usuário comum SEM CPF -> permitido sem bloqueio
+            lv._build_register_ui()
+            root.update()
+            lv.entry_reg_fullname.insert(0, "Usuário Comum Sem CPF")
+            lv.entry_reg_user.insert(0, "comum_sem_cpf_ui")
+            lv.entry_reg_pass.insert(0, "Senha@111")
+            lv.entry_reg_confirm.insert(0, "Senha@111")
+            lv._handle_register_user()
+            root.update()
+            self.assertEqual(lv.entry_username.get(), "comum_sem_cpf_ui")
+            common_no_cpf_user, _ = self.auth_service.authenticate("comum_sem_cpf_ui", "Senha@111")
+            self.assertIsNotNone(common_no_cpf_user)
+            self.assertFalse(common_no_cpf_user.has_cpf)
+
+            # 2. Auto-cadastro de usuário comum com CPF inválido -> bloqueado; com CPF válido -> sucesso
             lv._build_register_ui()
             root.update()
             lv.entry_reg_fullname.insert(0, "Nova Usuária")
             lv.entry_reg_user.insert(0, "novausuaria")
+            lv.entry_reg_cpf.insert(0, "111.111.111-11")
             lv.entry_reg_pass.insert(0, "Senha@111")
             lv.entry_reg_confirm.insert(0, "Senha@111")
             lv._handle_register_user()
-            self.assertIn("CPF", lv.lbl_error.cget("text"))
+            self.assertIn("cpf inválido", lv.lbl_error.cget("text").lower())
 
-            # Preenche CPF válido e cadastra com sucesso
+            lv.entry_reg_cpf.delete(0, "end")
             lv.entry_reg_cpf.insert(0, format_cpf(cpf_user))
             lv._handle_register_user()
             root.update()
             self.assertEqual(lv.entry_username.get(), "novausuaria")
 
-            # Abre "Esqueci minha senha" -> pré-preenche usuário
+            # 3. "Esqueci minha senha" para usuário comum SEM CPF -> NÃO pede CPF e orienta contatar Administrador
+            lv.entry_username.delete(0, "end")
+            lv.entry_username.insert(0, "comum_sem_cpf_ui")
             lv._open_forgot_password_flow()
             root.update()
-            self.assertEqual(lv.entry_rec_user.get(), "novausuaria")
+            self.assertEqual(lv.entry_rec_user.get(), "comum_sem_cpf_ui")
+            self.assertFalse(hasattr(lv, "entry_rec_cpf") and lv.entry_rec_cpf.winfo_exists())
+
+            lv._handle_check_recovery_user()
+            root.update()
+            self.assertFalse(hasattr(lv, "entry_rec_cpf") and lv.entry_rec_cpf.winfo_exists())
+            self.assertIn("administrador", lv.lbl_error.cget("text").lower())
+
+            # 4. "Esqueci minha senha" para usuário comum COM CPF -> solicita CPF e valida normalmente
+            lv.entry_rec_user.delete(0, "end")
+            lv.entry_rec_user.insert(0, "novausuaria")
+            lv._handle_check_recovery_user()
+            root.update()
+            self.assertTrue(hasattr(lv, "entry_rec_cpf") and lv.entry_rec_cpf.winfo_exists())
 
             # CPF incorreto -> mensagem genérica de não validação
             lv.entry_rec_cpf.insert(0, format_cpf(cpf_legacy))
@@ -554,16 +688,26 @@ class TestAuthenticationService(unittest.TestCase):
             except Exception:
                 pass
 
-        # --- B) Usuário existente sem CPF vê pendência no MainWindow e cadastra via RegisterCpfDialog ---
+        # --- B) MainWindow: usuário comum sem CPF NÃO tem prompt/bloqueio; Admin sem CPF vê pendência obrigatória ---
         app = MainWindow(db_path=self.db_path)
         try:
             app.withdraw()
             app.update()
-            app._on_login_success(legacy_admin)
-            app.update()
 
+            # Login do usuário comum sem CPF -> sem popup automático e sem alerta obrigatório
+            app._on_login_success(common_no_cpf_user, prompt_cpf=True)
+            app.update()
+            self.assertIsNone(app._cpf_prompt_job)
             self.assertFalse(app.current_user.has_cpf)
-            self.assertIn("não cadastrado", app.lbl_cpf_status.cget("text").lower())
+            self.assertNotIn("obrigatório", app.lbl_cpf_status.cget("text").lower())
+            self.assertIn("não informado", app.lbl_cpf_status.cget("text").lower())
+
+            # Login do Administrador legado sem CPF -> agenda prompt e exibe pendência obrigatória
+            app._on_login_success(legacy_admin, prompt_cpf=True)
+            app.update()
+            self.assertIsNotNone(app._cpf_prompt_job)
+            self.assertFalse(app.current_user.has_cpf)
+            self.assertIn("obrigatório", app.lbl_cpf_status.cget("text").lower())
 
             # Abre RegisterCpfDialog sem wait bloqueante, preenche e salva
             dlg = RegisterCpfDialog(app, app.current_user, app.auth_service, wait=False)
@@ -581,7 +725,7 @@ class TestAuthenticationService(unittest.TestCase):
             self.assertTrue(app.current_user.has_cpf)
             self.assertIn(cpf_legacy[-2:], app.lbl_cpf_status.cget("text"))
 
-            # Agora a recuperação de senha via CPF está habilitada para a conta legada!
+            # Agora a recuperação de senha via CPF está habilitada para a conta legada de Administrador!
             tok, _ = self.auth_service.verify_password_recovery_identity("antigo", cpf_legacy)
             self.assertIsNotNone(tok)
         finally:
@@ -596,37 +740,60 @@ class TestAuthenticationService(unittest.TestCase):
         cpf_real_legacy1 = _make_valid_cpf("741852963")
         cpf_real_legacy2 = _make_valid_cpf("852963741")
 
-        # 1. Cria admin COM CPF e dois usuários legados SEM CPF + um inativo sem CPF
+        # 1. Cria admin COM CPF, dois admins legados SEM CPF, um usuário comum SEM CPF e um admin inativo SEM CPF
         admin, _ = self.auth_service.create_initial_admin(
             "admin_com_cpf", "Admin Com CPF", "Admin@123", cpf=cpf_admin, require_cpf=True
         )
-        legacy1, _ = self.auth_service.create_user(
+        legacy_admin1, _ = self.auth_service.create_user(
             creator=admin,
-            username="sem_cpf_1",
-            full_name="Usuário Sem CPF 1",
+            username="admin_sem_cpf_1",
+            full_name="Admin Sem CPF 1",
             password="Esquecida#1",
+            role="admin",
+            require_cpf=False,
         )
-        legacy2, _ = self.auth_service.create_user(
+        legacy_admin2, _ = self.auth_service.create_user(
             creator=admin,
-            username="sem_cpf_2",
-            full_name="Usuário Sem CPF 2",
+            username="admin_sem_cpf_2",
+            full_name="Admin Sem CPF 2",
             password="Esquecida#2",
+            role="admin",
+            require_cpf=False,
         )
-        inactive_no_cpf, _ = self.auth_service.create_user(
+        common_no_cpf, _ = self.auth_service.create_user(
+            creator=admin,
+            username="comum_sem_cpf",
+            full_name="Usuário Comum Sem CPF",
+            password="Comum#123",
+            role="user",
+        )
+        inactive_admin_no_cpf, _ = self.auth_service.create_user(
             creator=admin,
             username="inativo_sem_cpf",
-            full_name="Inativo Sem CPF",
+            full_name="Admin Inativo Sem CPF",
             password="Inativo#1",
+            role="admin",
             is_active=False,
+            require_cpf=False,
         )
-        self.assertFalse(legacy1.has_cpf)
-        self.assertFalse(legacy2.has_cpf)
-        self.assertFalse(inactive_no_cpf.has_cpf)
-        self.assertTrue(self.auth_service.update_theme_preference(legacy1.id, "light"))
+        self.assertFalse(legacy_admin1.has_cpf)
+        self.assertFalse(legacy_admin2.has_cpf)
+        self.assertFalse(common_no_cpf.has_cpf)
+        self.assertFalse(inactive_admin_no_cpf.has_cpf)
+        self.assertTrue(self.auth_service.update_theme_preference(legacy_admin1.id, "light"))
         diary_svc = DiaryService(db_path=self.db_path)
-        diary_svc.save_entry(legacy1.id, "2026-12-07", "Diário preservado no reset via 111")
+        diary_svc.save_entry(legacy_admin1.id, "2026-12-07", "Diário preservado no reset via 111")
 
-        # 2. Para conta que JÁ TEM CPF, conta inexistente ou conta inativa, 111.111.111-11 NÃO funciona
+        # 2. Para usuário comum sem CPF, NÃO solicita CPF (orienta reset pelo Admin) e 111.111.111-11 NÃO funciona
+        mode_common, msg_common_rec = self.auth_service.check_password_recovery_requirement("comum_sem_cpf")
+        self.assertEqual(mode_common, "admin_reset_required")
+        self.assertIn("administrador", msg_common_rec.lower())
+        t_common_111, m_common_111 = self.auth_service.verify_password_recovery_identity(
+            "comum_sem_cpf", "111.111.111-11"
+        )
+        self.assertIsNone(t_common_111)
+
+        # Para conta que JÁ TEM CPF, conta inexistente ou inativa, 111.111.111-11 também NÃO funciona (mensagens iguais)
         t_has_cpf, m_has_cpf = self.auth_service.verify_password_recovery_identity("admin_com_cpf", "111.111.111-11")
         t_ghost, m_ghost = self.auth_service.verify_password_recovery_identity("fantasma", "111.111.111-11")
         t_inact, m_inact = self.auth_service.verify_password_recovery_identity("inativo_sem_cpf", "111.111.111-11")
@@ -635,9 +802,12 @@ class TestAuthenticationService(unittest.TestCase):
         self.assertIsNone(t_inact)
         self.assertEqual(m_has_cpf, m_ghost)
         self.assertEqual(m_ghost, m_inact)
+        self.assertEqual(m_inact, m_common_111)
 
-        # 3. Para conta legada SEM CPF: 111.111.111-11 emite token que EXIGE cadastro de CPF verdadeiro
-        tok, msg_step1 = self.auth_service.verify_password_recovery_identity("sem_cpf_1", "111.111.111-11")
+        # 3. Para conta de Administrador legado SEM CPF: 111.111.111-11 emite token que EXIGE cadastro de CPF verdadeiro
+        mode_leg1, _ = self.auth_service.check_password_recovery_requirement("admin_sem_cpf_1")
+        self.assertEqual(mode_leg1, "require_cpf")
+        tok, msg_step1 = self.auth_service.verify_password_recovery_identity("admin_sem_cpf_1", "111.111.111-11")
         self.assertIsNotNone(tok, msg_step1)
         self.assertTrue(self.auth_service.recovery_token_requires_cpf(tok))
 
@@ -663,26 +833,28 @@ class TestAuthenticationService(unittest.TestCase):
         self.assertTrue(ok_done, msg_done)
 
         # Login funciona com nova senha, CPF está vinculado e demais dados foram preservados
-        self.assertIsNone(self.auth_service.authenticate("sem_cpf_1", "Esquecida#1")[0])
-        logged, _ = self.auth_service.authenticate("sem_cpf_1", "NovaSenha#777")
+        self.assertIsNone(self.auth_service.authenticate("admin_sem_cpf_1", "Esquecida#1")[0])
+        logged, _ = self.auth_service.authenticate("admin_sem_cpf_1", "NovaSenha#777")
         self.assertIsNotNone(logged)
         self.assertTrue(logged.has_cpf)
         self.assertEqual(logged.masked_cpf, f"•••.•••.•••-{cpf_real_legacy1[-2:]}")
         self.assertEqual(logged.theme_preference, "light")
         self.assertEqual(
-            diary_svc.get_entry_by_date(legacy1.id, "2026-12-07").content,
+            diary_svc.get_entry_by_date(legacy_admin1.id, "2026-12-07").content,
             "Diário preservado no reset via 111",
         )
 
         # Depois do CPF cadastrado, 111.111.111-11 NUNCA MAIS funciona para essa conta!
-        t_again, _ = self.auth_service.verify_password_recovery_identity("sem_cpf_1", "111.111.111-11")
+        t_again, _ = self.auth_service.verify_password_recovery_identity("admin_sem_cpf_1", "111.111.111-11")
         self.assertIsNone(t_again)
         # Já o CPF verdadeiro cadastrado funciona normalmente nas futuras recuperações!
-        t_real, _ = self.auth_service.verify_password_recovery_identity("sem_cpf_1", format_cpf(cpf_real_legacy1))
+        t_real, _ = self.auth_service.verify_password_recovery_identity(
+            "admin_sem_cpf_1", format_cpf(cpf_real_legacy1)
+        )
         self.assertIsNotNone(t_real)
         self.assertFalse(self.auth_service.recovery_token_requires_cpf(t_real))
 
-        # 4. Fluxo completo na interface gráfica (LoginView) para sem_cpf_2
+        # 4. Fluxo completo na interface gráfica (LoginView) para admin_sem_cpf_2
         root = ctk.CTk()
         root.withdraw()
         try:
@@ -692,7 +864,10 @@ class TestAuthenticationService(unittest.TestCase):
 
             lv._open_forgot_password_flow()
             root.update()
-            lv.entry_rec_user.insert(0, "sem_cpf_2")
+            lv.entry_rec_user.insert(0, "admin_sem_cpf_2")
+            lv._handle_check_recovery_user()
+            root.update()
+
             lv.entry_rec_cpf.insert(0, "111.111.111-11")
             lv._handle_verify_recovery_identity()
             root.update()
@@ -722,7 +897,7 @@ class TestAuthenticationService(unittest.TestCase):
             root.update()
 
             self.assertIn("cpf cadastrado e senha redefinida", lv.lbl_error.cget("text").lower())
-            logged2, _ = self.auth_service.authenticate("sem_cpf_2", "ResetUI@2026")
+            logged2, _ = self.auth_service.authenticate("admin_sem_cpf_2", "ResetUI@2026")
             self.assertIsNotNone(logged2)
             self.assertTrue(logged2.has_cpf)
             self.assertEqual(logged2.masked_cpf, f"•••.•••.•••-{cpf_real_legacy2[-2:]}")

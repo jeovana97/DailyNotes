@@ -83,6 +83,20 @@ class LoginView(ctk.CTkFrame):
         )
         self.lbl_app_name.pack(fill="x", padx=45, pady=(4, 4))
 
+        self.lbl_dev_badge = None
+        if config.is_dev_mode():
+            self.lbl_dev_badge = ctk.CTkLabel(
+                self.center_card,
+                text=f"🧪 {config.DEV_ENV_LABEL}",
+                font=ctk.CTkFont(size=11, weight="bold"),
+                fg_color=config.COLORS["warning"],
+                text_color="#FFFFFF",
+                corner_radius=6,
+                padx=10,
+                pady=2,
+            )
+            self.lbl_dev_badge.pack(pady=(0, 6))
+
         self.lbl_subtitle = ctk.CTkLabel(
             self.center_card,
             text="Entre com suas credenciais para acessar o diário",
@@ -284,12 +298,12 @@ class LoginView(ctk.CTkFrame):
         )
         self.entry_admin_user.pack(fill="x", padx=40, pady=(0, 8))
 
-        # CPF (obrigatório — usado para recuperação de senha)
+        # CPF (obrigatório para o Administrador — usado para recuperação de senha)
         self.entry_admin_cpf = ctk.CTkEntry(
             self.center_card,
             width=380,
             height=38,
-            placeholder_text="CPF obrigatório (000.000.000-00)",
+            placeholder_text="CPF obrigatório do Administrador (000.000.000-00)",
             corner_radius=8,
         )
         self.entry_admin_cpf.pack(fill="x", padx=40, pady=(0, 8))
@@ -427,16 +441,16 @@ class LoginView(ctk.CTkFrame):
         )
         self.entry_reg_user.pack(fill="x", padx=40, pady=(0, 8))
 
-        # CPF (obrigatório — usado como chave para recuperação de senha)
+        # CPF (opcional para usuários comuns — se informado, habilita recuperação de senha por CPF)
         self.entry_reg_cpf = ctk.CTkEntry(
             self.center_card,
             width=380,
             height=38,
-            placeholder_text="CPF obrigatório (000.000.000-00)",
+            placeholder_text="CPF opcional (000.000.000-00)",
             corner_radius=8,
         )
         self.entry_reg_cpf.pack(fill="x", padx=40, pady=(0, 8))
-        self._reg_cpf_mask = attach_cpf_mask(self.entry_reg_cpf, allow_empty=False)
+        self._reg_cpf_mask = attach_cpf_mask(self.entry_reg_cpf, allow_empty=True)
 
         # Senha
         self.entry_reg_pass = ctk.CTkEntry(
@@ -504,13 +518,16 @@ class LoginView(ctk.CTkFrame):
             self.lbl_error.configure(text="Informe um nome de usuário para login.", text_color=config.COLORS["danger"])
             return
 
-        ok_cpf, _digits, msg_cpf = validate_cpf(cpf)
-        if not ok_cpf:
-            if hasattr(self, "_reg_cpf_mask"):
-                self._reg_cpf_mask.set_error_state(True)
-            self.lbl_error.configure(text=msg_cpf, text_color=config.COLORS["danger"])
-            self.entry_reg_cpf.focus_set()
-            return
+        if cpf:
+            ok_cpf, _digits, msg_cpf = validate_cpf(cpf)
+            if not ok_cpf:
+                if hasattr(self, "_reg_cpf_mask"):
+                    self._reg_cpf_mask.set_error_state(True)
+                self.lbl_error.configure(text=msg_cpf, text_color=config.COLORS["danger"])
+                self.entry_reg_cpf.focus_set()
+                return
+        elif hasattr(self, "_reg_cpf_mask"):
+            self._reg_cpf_mask.set_error_state(False)
 
         if pwd != pwd_confirm:
             self.lbl_error.configure(text="As senhas digitadas não coincidem.", text_color=config.COLORS["danger"])
@@ -545,7 +562,7 @@ class LoginView(ctk.CTkFrame):
         self._build_forgot_password_ui(prefill_username=prefill_user)
 
     def _build_forgot_password_ui(self, prefill_username: str = ""):
-        """Etapa 1 da recuperação: solicita Usuário e CPF cadastrado."""
+        """Etapa 1 da recuperação: solicita o Usuário e verifica se há CPF cadastrado antes de pedi-lo."""
         for widget in self.center_card.winfo_children():
             widget.destroy()
 
@@ -566,7 +583,7 @@ class LoginView(ctk.CTkFrame):
 
         self.lbl_rec_sub = ctk.CTkLabel(
             self.center_card,
-            text="Informe seu usuário e o CPF cadastrado na conta para validar sua identidade e cadastrar uma nova senha.",
+            text="Informe seu nome de usuário para verificar a recuperação de senha da sua conta.",
             font=ctk.CTkFont(size=12),
             text_color=config.COLORS["text_muted"],
             wraplength=380,
@@ -591,10 +608,106 @@ class LoginView(ctk.CTkFrame):
             font=ctk.CTkFont(size=14),
             corner_radius=8,
         )
-        self.entry_rec_user.pack(fill="x", padx=40, pady=(0, 12))
+        self.entry_rec_user.pack(fill="x", padx=40, pady=(0, 8))
         if prefill_username:
             self.entry_rec_user.insert(0, prefill_username)
-        self.entry_rec_user.bind("<Return>", lambda _e: self.entry_rec_cpf.focus_set())
+        self.entry_rec_user.bind("<Return>", lambda _e: self._handle_check_recovery_user())
+
+        # Mensagem de feedback
+        self.lbl_error = ctk.CTkLabel(
+            self.center_card,
+            text="",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=config.COLORS["danger"],
+            wraplength=380,
+            justify="center",
+        )
+        self.lbl_error.pack(padx=40, pady=6)
+
+        # Botão Continuar
+        self.btn_rec_continue = ctk.CTkButton(
+            self.center_card,
+            text="Continuar",
+            width=380,
+            height=42,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            fg_color=config.COLORS["primary"],
+            hover_color=config.COLORS["primary_hover"],
+            text_color="#FFFFFF",
+            corner_radius=8,
+            command=self._handle_check_recovery_user,
+        )
+        self.btn_rec_continue.pack(fill="x", padx=40, pady=(6, 8))
+
+        # Botão Voltar
+        self.btn_back_login = ctk.CTkButton(
+            self.center_card,
+            text="↩️ Voltar para o Login",
+            width=380,
+            height=36,
+            font=ctk.CTkFont(size=12),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["border_dark"],
+            text_color=config.COLORS["button_text"],
+            corner_radius=8,
+            command=lambda: self._build_login_ui(prefill_saved=False),
+        )
+        self.btn_back_login.pack(fill="x", padx=40, pady=(0, 24))
+
+        self.entry_rec_user.focus_set()
+
+    def _handle_check_recovery_user(self):
+        username = self.entry_rec_user.get().strip()
+        if not username:
+            self.lbl_error.configure(text="Informe o nome de usuário.", text_color=config.COLORS["danger"])
+            self.entry_rec_user.focus_set()
+            return
+
+        mode, msg = self.auth_service.check_password_recovery_requirement(username)
+        if mode in ("invalid", "locked"):
+            self.lbl_error.configure(text=msg, text_color=config.COLORS["danger"])
+            self.entry_rec_user.focus_set()
+            return
+
+        if mode == "admin_reset_required":
+            # Não solicita CPF para usuário comum sem CPF cadastrado; orienta redefinição pelo Administrador
+            self.lbl_error.configure(text=msg, text_color=config.COLORS["warning"])
+            return
+
+        self._build_recovery_cpf_step_ui(username=username)
+
+    def _build_recovery_cpf_step_ui(self, username: str):
+        """Etapa 2 da recuperação: solicita e valida o CPF cadastrado para a conta."""
+        for widget in self.center_card.winfo_children():
+            widget.destroy()
+
+        self._recovery_token = None
+        self._recovery_username = username
+
+        self.lbl_rec_icon = ctk.CTkLabel(self.center_card, text="🔐", font=ctk.CTkFont(size=44))
+        self.lbl_rec_icon.pack(pady=(22, 4))
+
+        self.lbl_rec_title = ctk.CTkLabel(
+            self.center_card,
+            text="Validar CPF Cadastrado",
+            font=ctk.CTkFont(size=19, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+            justify="center",
+        )
+        self.lbl_rec_title.pack(fill="x", padx=40, pady=(0, 4))
+
+        self.lbl_rec_sub = ctk.CTkLabel(
+            self.center_card,
+            text=(
+                f"Conta selecionada: @{username}\n"
+                "Informe o CPF cadastrado para validar sua identidade e cadastrar uma nova senha."
+            ),
+            font=ctk.CTkFont(size=12),
+            text_color=config.COLORS["text_muted"],
+            wraplength=380,
+            justify="center",
+        )
+        self.lbl_rec_sub.pack(fill="x", padx=40, pady=(0, 14))
 
         # Campo CPF com máscara 000.000.000-00
         ctk.CTkLabel(
@@ -643,33 +756,50 @@ class LoginView(ctk.CTkFrame):
         )
         self.btn_rec_validate.pack(fill="x", padx=40, pady=(6, 8))
 
-        # Botão Voltar
-        self.btn_back_login = ctk.CTkButton(
+        # Botão Alterar Usuário
+        self.btn_change_rec_user = ctk.CTkButton(
             self.center_card,
-            text="↩️ Voltar para o Login",
+            text="↩️ Informar Outro Usuário",
             width=380,
-            height=36,
+            height=34,
             font=ctk.CTkFont(size=12),
             fg_color=config.COLORS["card_dark_alt"],
             hover_color=config.COLORS["border_dark"],
             text_color=config.COLORS["button_text"],
             corner_radius=8,
+            command=lambda u=username: self._build_forgot_password_ui(prefill_username=u),
+        )
+        self.btn_change_rec_user.pack(fill="x", padx=40, pady=(0, 6))
+
+        # Botão Voltar ao Login
+        self.btn_back_login = ctk.CTkButton(
+            self.center_card,
+            text="Voltar para o Login",
+            width=380,
+            height=32,
+            font=ctk.CTkFont(size=12),
+            fg_color="transparent",
+            hover_color=config.COLORS["card_dark_alt"],
+            text_color=config.COLORS["text_muted"],
+            corner_radius=8,
             command=lambda: self._build_login_ui(prefill_saved=False),
         )
-        self.btn_back_login.pack(fill="x", padx=40, pady=(0, 24))
+        self.btn_back_login.pack(fill="x", padx=40, pady=(0, 20))
 
-        if prefill_username:
-            self.entry_rec_cpf.focus_set()
-        else:
-            self.entry_rec_user.focus_set()
+        self.entry_rec_cpf.focus_set()
 
     def _handle_verify_recovery_identity(self):
-        username = self.entry_rec_user.get().strip()
+        username = (self._recovery_username or "").strip()
+        if not username and hasattr(self, "entry_rec_user"):
+            try:
+                if self.entry_rec_user.winfo_exists():
+                    username = self.entry_rec_user.get().strip()
+            except Exception:
+                username = ""
         cpf = self.entry_rec_cpf.get().strip()
 
         if not username:
             self.lbl_error.configure(text="Informe o nome de usuário.", text_color=config.COLORS["danger"])
-            self.entry_rec_user.focus_set()
             return
 
         is_legacy_key = (normalize_cpf(cpf) == AuthenticationService.LEGACY_NO_CPF_RECOVERY_KEY)

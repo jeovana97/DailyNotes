@@ -114,33 +114,23 @@ class UserModalDialog(ctk.CTkToplevel):
             self.entry_username.insert(0, user.username)
             self.entry_username.configure(state="disabled")
 
-        # CPF (obrigatório em novos cadastros; na edição, opcional para vincular/atualizar)
-        if not user:
-            cpf_label_txt = "CPF (obrigatório — recuperação de senha):"
-            cpf_placeholder = "000.000.000-00"
-        elif user.has_cpf:
-            cpf_label_txt = f"CPF (atual: {user.masked_cpf} — deixe em branco para manter):"
-            cpf_placeholder = "Novo CPF opcional (000.000.000-00)"
-        else:
-            cpf_label_txt = "CPF (⚠️ ainda não cadastrado — informe para vincular):"
-            cpf_placeholder = "000.000.000-00 (opcional na edição)"
-
+        # CPF (obrigatório apenas para Administrador; opcional para usuários comuns)
         self.lbl_cpf = ctk.CTkLabel(
             self.container,
-            text=cpf_label_txt,
+            text="CPF (opcional — para recuperação de senha):",
             anchor="w",
             font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=config.COLORS["warning"] if (user and not user.has_cpf) else config.COLORS["text_dark"],
+            text_color=config.COLORS["text_dark"],
         )
         self.lbl_cpf.pack(fill="x", padx=25, pady=(0, 2))
         self.entry_cpf = ctk.CTkEntry(
             self.container,
             height=36,
-            placeholder_text=cpf_placeholder,
+            placeholder_text="000.000.000-00 (opcional)",
             corner_radius=6,
         )
         self.entry_cpf.pack(fill="x", padx=25, pady=(0, 10))
-        self._cpf_mask = attach_cpf_mask(self.entry_cpf, allow_empty=bool(user))
+        self._cpf_mask = attach_cpf_mask(self.entry_cpf, allow_empty=True)
         self.entry_cpf.bind("<Return>", lambda e: self._on_save())
 
         # Senha (apenas no cadastro)
@@ -211,6 +201,46 @@ class UserModalDialog(ctk.CTkToplevel):
             self.chk_can_view_all.configure(state="disabled")
         else:
             self.chk_can_view_all.configure(state="normal")
+        self._update_cpf_field_for_role(is_admin)
+
+    def _update_cpf_field_for_role(self, is_admin: bool):
+        """Ajusta rótulo, placeholder e obrigatoriedade do CPF conforme o perfil selecionado."""
+        if not self.user:
+            if is_admin:
+                cpf_label_txt = "CPF (obrigatório para Administrador):"
+                cpf_placeholder = "000.000.000-00 (obrigatório)"
+                cpf_color = config.COLORS["text_dark"]
+                allow_empty = False
+            else:
+                cpf_label_txt = "CPF (opcional — para recuperação de senha):"
+                cpf_placeholder = "000.000.000-00 (opcional)"
+                cpf_color = config.COLORS["text_dark"]
+                allow_empty = True
+        elif self.user.has_cpf:
+            cpf_label_txt = f"CPF (atual: {self.user.masked_cpf} — deixe em branco para manter):"
+            cpf_placeholder = "Novo CPF opcional (000.000.000-00)"
+            cpf_color = config.COLORS["text_dark"]
+            allow_empty = True
+        elif is_admin:
+            cpf_label_txt = "CPF (⚠️ obrigatório para Administrador — informe para vincular):"
+            cpf_placeholder = "000.000.000-00 (obrigatório)"
+            cpf_color = config.COLORS["warning"]
+            allow_empty = False
+        else:
+            cpf_label_txt = "CPF (opcional — informe se desejar vincular):"
+            cpf_placeholder = "000.000.000-00 (opcional)"
+            cpf_color = config.COLORS["text_dark"]
+            allow_empty = True
+
+        self.lbl_cpf.configure(text=cpf_label_txt, text_color=cpf_color)
+        try:
+            if not self.entry_cpf.get().strip():
+                self.entry_cpf.configure(placeholder_text=cpf_placeholder)
+        except Exception:
+            pass
+        self._cpf_mask.allow_empty = allow_empty
+        if allow_empty and not self.entry_cpf.get().strip():
+            self._cpf_mask.set_error_state(False)
 
     def _on_save(self):
         name = self.entry_name.get().strip()
@@ -225,18 +255,39 @@ class UserModalDialog(ctk.CTkToplevel):
             self.entry_name.focus_set()
             return
 
+        is_admin = (role == "admin")
+        cpf_required = is_admin and (self.user is None or not self.user.has_cpf)
+
         if not self.user:
             if not username:
                 show_message(self, "Aviso", "O nome de usuário (login) não pode estar em branco.", kind="warning")
                 self.entry_username.focus_set()
                 return
 
-            ok_cpf, _digits, msg_cpf = validate_cpf(cpf)
-            if not ok_cpf:
-                self._cpf_mask.set_error_state(True)
-                show_message(self, "Aviso", msg_cpf, kind="warning")
-                self.entry_cpf.focus_set()
-                return
+            if cpf_required:
+                if not cpf:
+                    self._cpf_mask.set_error_state(True)
+                    show_message(
+                        self,
+                        "Aviso",
+                        "O CPF é obrigatório para usuários com perfil de Administrador.",
+                        kind="warning",
+                    )
+                    self.entry_cpf.focus_set()
+                    return
+                ok_cpf, _digits, msg_cpf = validate_cpf(cpf)
+                if not ok_cpf:
+                    self._cpf_mask.set_error_state(True)
+                    show_message(self, "Aviso", msg_cpf, kind="warning")
+                    self.entry_cpf.focus_set()
+                    return
+            elif cpf:
+                ok_cpf, _digits, msg_cpf = validate_cpf(cpf)
+                if not ok_cpf:
+                    self._cpf_mask.set_error_state(True)
+                    show_message(self, "Aviso", msg_cpf, kind="warning")
+                    self.entry_cpf.focus_set()
+                    return
 
             password = self.entry_password.get()
             if len(password) < 4:
@@ -254,6 +305,16 @@ class UserModalDialog(ctk.CTkToplevel):
                 "is_active": is_active,
             }
         else:
+            if cpf_required and not cpf:
+                self._cpf_mask.set_error_state(True)
+                show_message(
+                    self,
+                    "Aviso",
+                    "O CPF é obrigatório para usuários com perfil de Administrador.",
+                    kind="warning",
+                )
+                self.entry_cpf.focus_set()
+                return
             if cpf:
                 ok_cpf, _digits, msg_cpf = validate_cpf(cpf)
                 if not ok_cpf:
@@ -426,7 +487,12 @@ class UsersView(ctk.CTkFrame):
             role_badge = "🛡️ Administrador" if u.is_admin else "👤 Usuário Padrão"
             view_perm = "• Pode consultar outros diários" if u.can_view_all_diaries else "• Acesso restrito às suas anotações"
             status_text = "🟢 Ativo" if u.is_active else "🔴 Desativado"
-            cpf_badge = f"🪪 CPF: {u.masked_cpf}" if u.has_cpf else "⚠️ CPF pendente"
+            if u.has_cpf:
+                cpf_badge = f"🪪 CPF: {u.masked_cpf}"
+            elif u.is_admin:
+                cpf_badge = "⚠️ CPF obrigatório pendente"
+            else:
+                cpf_badge = "🪪 CPF: Não informado (opcional)"
 
             lbl_sub = ctk.CTkLabel(
                 info_frame,
@@ -494,7 +560,7 @@ class UsersView(ctk.CTkFrame):
                 can_view_all_diaries=res["can_view_all"],
                 is_active=res.get("is_active", True),
                 cpf=res.get("cpf", ""),
-                require_cpf=True,
+                require_cpf=(res["role"] == "admin"),
             )
             if new_u:
                 show_message(self, "Sucesso", msg, kind="success")
@@ -506,18 +572,8 @@ class UsersView(ctk.CTkFrame):
         diag = UserModalDialog(self, f"Editar {target_user.username}", user=target_user)
         if diag.result:
             res = diag.result
-            ok, msg = self.auth_service.update_user_permissions(
-                requester=self.current_user,
-                target_user_id=target_user.id,
-                role=res["role"],
-                can_view_all_diaries=res["can_view_all"],
-                is_active=res["is_active"],
-            )
-            if not ok:
-                show_message(self, "Erro", msg, kind="danger")
-                return
-
             new_cpf = (res.get("cpf") or "").strip()
+            updated_u = None
             if new_cpf:
                 updated_u, cpf_msg = self.auth_service.set_user_cpf(
                     user_id=target_user.id,
@@ -525,16 +581,29 @@ class UsersView(ctk.CTkFrame):
                     requester=self.current_user,
                 )
                 if not updated_u:
-                    show_message(self, "Aviso", f"Permissões salvas, mas o CPF não foi atualizado:\n{cpf_msg}", kind="warning")
-                    self._load_users()
+                    show_message(self, "Aviso", f"Não foi possível vincular o CPF:\n{cpf_msg}", kind="warning")
                     return
-                if updated_u.id == self.current_user.id:
-                    self.current_user = updated_u
-                    top = self.winfo_toplevel()
-                    if hasattr(top, "current_user") and top.current_user and top.current_user.id == updated_u.id:
-                        top.current_user = updated_u
-                        if hasattr(top, "_refresh_user_cpf_ui"):
-                            top._refresh_user_cpf_ui()
+
+            ok, msg = self.auth_service.update_user_permissions(
+                requester=self.current_user,
+                target_user_id=target_user.id,
+                role=res["role"],
+                can_view_all_diaries=res["can_view_all"],
+                is_active=res["is_active"],
+                require_cpf_for_admin=True,
+            )
+            if not ok:
+                show_message(self, "Erro", msg, kind="danger")
+                self._load_users()
+                return
+
+            if updated_u and updated_u.id == self.current_user.id:
+                self.current_user = updated_u
+                top = self.winfo_toplevel()
+                if hasattr(top, "current_user") and top.current_user and top.current_user.id == updated_u.id:
+                    top.current_user = updated_u
+                    if hasattr(top, "_refresh_user_cpf_ui"):
+                        top._refresh_user_cpf_ui()
 
             show_message(self, "Atualizado", msg, kind="success")
             self._load_users()

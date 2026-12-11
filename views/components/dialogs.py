@@ -33,6 +33,7 @@ from utils.rich_text import (
     DEFAULT_FONT_FAMILY,
     DEFAULT_FONT_SIZE,
 )
+from utils.theme_manager import apply_global_fonts_to_tree
 from utils.editor_history import (
     commit_history_before_action,
     record_history_after_action,
@@ -361,6 +362,11 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         self.bind("<Control-S>", lambda e: self._on_ctrl_s())
 
         self._build_ui()
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass
         self._load_content_into_viewer()
         self.lift()
         self.focus_force()
@@ -690,6 +696,52 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             font_overstrike=True,
         )
 
+        self.responsive_format_bar.add_separator(key="sep_list", width=10)
+
+        self.btn_list_numbered = self.responsive_format_bar.add_button(
+            key="list_numbered",
+            symbol_text="1.",
+            full_label="1. Lista Numerada Multinível",
+            command=lambda: self.rich_text.toggle_numbered_list() if hasattr(self, "rich_text") else None,
+            width=32,
+            height=26,
+            font_size=12,
+            font_weight="bold",
+        )
+
+        self.btn_list_bullet = self.responsive_format_bar.add_button(
+            key="list_bullet",
+            symbol_text="•",
+            full_label="• Lista com Marcadores",
+            command=lambda: self.rich_text.toggle_bullet_list() if hasattr(self, "rich_text") else None,
+            width=30,
+            height=26,
+            font_size=14,
+            font_weight="bold",
+        )
+
+        self.btn_list_outdent = self.responsive_format_bar.add_button(
+            key="list_outdent",
+            symbol_text="⇤",
+            full_label="⇤ Diminuir Nível da Lista (Shift+Tab)",
+            command=lambda: self.rich_text.outdent_list() if hasattr(self, "rich_text") else None,
+            width=30,
+            height=26,
+            font_size=12,
+            font_weight="bold",
+        )
+
+        self.btn_list_indent = self.responsive_format_bar.add_button(
+            key="list_indent",
+            symbol_text="⇥",
+            full_label="⇥ Aumentar Nível da Lista (Tab)",
+            command=lambda: self.rich_text.indent_list() if hasattr(self, "rich_text") else None,
+            width=30,
+            height=26,
+            font_size=12,
+            font_weight="bold",
+        )
+
         self.responsive_format_bar.add_separator(key="sep_rich", width=10)
 
         self.btn_uppercase = self.responsive_format_bar.add_button(
@@ -725,7 +777,7 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         self.btn_sql = self.responsive_format_bar.add_button(
             key="sql",
             symbol_text="SQL",
-            full_label="🗄️ Formatar e Colorir SQL",
+            full_label="🗄️ Formatar e Identar SQL",
             command=self._on_format_sql,
             width=42,
             height=26,
@@ -792,6 +844,10 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             btn_italic=self.btn_italic,
             btn_underline=self.btn_underline,
             btn_overstrike=self.btn_overstrike,
+            btn_list_numbered=self.btn_list_numbered,
+            btn_list_bullet=self.btn_list_bullet,
+            btn_list_indent=self.btn_list_indent,
+            btn_list_outdent=self.btn_list_outdent,
         )
 
         # Atalhos inteligentes no modo edição: F5 (data/hora atual) e Ctrl+Space (autocompletar/corrigir)
@@ -957,6 +1013,14 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             self.btn_underline.configure(state=case_state)
         if hasattr(self, "btn_overstrike"):
             self.btn_overstrike.configure(state=case_state)
+        if hasattr(self, "btn_list_numbered"):
+            self.btn_list_numbered.configure(state=case_state)
+        if hasattr(self, "btn_list_bullet"):
+            self.btn_list_bullet.configure(state=case_state)
+        if hasattr(self, "btn_list_outdent"):
+            self.btn_list_outdent.configure(state=case_state)
+        if hasattr(self, "btn_list_indent"):
+            self.btn_list_indent.configure(state=case_state)
         if hasattr(self, "btn_uppercase"):
             self.btn_uppercase.configure(state=case_state)
         if hasattr(self, "btn_lowercase"):
@@ -991,6 +1055,12 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
             return "break"
         if not clipboard_text:
             return "break"
+        if hasattr(self, "rich_text") and len(clipboard_text) <= 50_000:
+            self.after_idle(
+                lambda: self.rich_text.on_after_paste(renumber=True)
+                if self.winfo_exists() and hasattr(self, "rich_text")
+                else None
+            )
         return None
 
     def _on_undo(self):
@@ -1075,11 +1145,18 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         was_readonly = not self.is_editing
         if was_readonly:
             self.txt_content.configure(state="normal")
-        format_and_highlight_sql(self.txt_content, format_keywords=self.is_editing)
+        applied = format_and_highlight_sql(self.txt_content, format_keywords=self.is_editing)
         if was_readonly:
             self.txt_content.configure(state="disabled")
-        else:
+        elif applied:
             self._on_text_modified()
+        else:
+            show_message(
+                self,
+                "Formatar SQL",
+                "Nenhum comando SQL encontrado na anotação. Selecione o trecho SQL ou escreva uma consulta (ex.: SELECT ... FROM ...) para formatar.",
+                kind="info",
+            )
 
     def _highlight_search_terms(self, query: str):
         try:

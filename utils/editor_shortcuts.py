@@ -156,6 +156,7 @@ class EditorAssistController:
     ):
         self.ctk_textbox = ctk_textbox
         self.tb = ctk_textbox._textbox
+        self.ctk_textbox._editor_assist = self
         self._get_spell_service = spell_service_getter
         self.on_change_callback = on_change_callback
         self.on_after_spell_change = on_after_spell_change

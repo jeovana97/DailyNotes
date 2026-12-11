@@ -176,11 +176,18 @@ class TestNotesAndFolders(unittest.TestCase):
 
         raw_sql = "select id, nome, count(*) from clientes where status = 'ativo' and valor >= 100 group by id, nome order by nome asc;"
         formatted_sql = format_sql_string(raw_sql)
-        self.assertIn("SELECT id, nome, COUNT(*)", formatted_sql)
-        self.assertIn("FROM clientes", formatted_sql)
-        self.assertIn("WHERE status = 'ativo' AND valor >= 100", formatted_sql)
-        self.assertIn("GROUP BY id, nome", formatted_sql)
-        self.assertIn("ORDER BY nome ASC;", formatted_sql)
+        self.assertEqual(
+            formatted_sql,
+            "SELECT id,\n"
+            "       nome,\n"
+            "       count(*)\n"
+            "  FROM clientes\n"
+            " WHERE status = 'ativo'\n"
+            "   AND valor >= 100\n"
+            " GROUP BY id,\n"
+            "          nome\n"
+            " ORDER BY nome ASC;",
+        )
 
     def test_move_folder_into_same_name_folder_preserves_hierarchy_and_notes(self):
         # Cria duas pastas de mesmo nome ('Fiscal') em locais distintos, ambas com subpastas e notas

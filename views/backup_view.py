@@ -42,6 +42,8 @@ class BackupView(ctk.CTkFrame):
         diary_service: DiaryService,
         spell_service: Optional[WindowsSpellCheckService] = None,
         on_data_restored: Optional[Callable[[], None]] = None,
+        embedded: bool = False,
+        sections: Optional[tuple] = None,
     ):
         super().__init__(master, fg_color="transparent")
         self.current_user = current_user
@@ -49,34 +51,52 @@ class BackupView(ctk.CTkFrame):
         self.diary_service = diary_service
         self.spell_service = spell_service or WindowsSpellCheckService(db_path=self.backup_service.db_path)
         self.on_data_restored = on_data_restored
+        self._embedded = bool(embedded)
+        self._sections = tuple(sections) if sections is not None else ("dictionary", "backup", "restore", "export")
 
         self._build_ui()
-        self._refresh_dictionary_list()
-        self._load_auto_backup_ui()
+        if "dictionary" in self._sections:
+            self._refresh_dictionary_list()
+        if "backup" in self._sections:
+            self._load_auto_backup_ui()
 
     def _build_ui(self):
-        # 1. Cabeçalho
-        self.header_card = ctk.CTkFrame(
-            self,
-            corner_radius=12,
-            fg_color=config.COLORS["card_dark"],
-            border_width=1,
-            border_color=config.COLORS["border_dark"],
-        )
-        self.header_card.pack(fill="x", padx=20, pady=(15, 10))
+        # 1. Cabeçalho (omitido quando embutido dentro da tela de Configurações)
+        if not self._embedded:
+            self.header_card = ctk.CTkFrame(
+                self,
+                corner_radius=12,
+                fg_color=config.COLORS["card_dark"],
+                border_width=1,
+                border_color=config.COLORS["border_dark"],
+            )
+            self.header_card.pack(fill="x", padx=20, pady=(15, 10))
 
-        self.lbl_title = ctk.CTkLabel(
-            self.header_card,
-            text="💾 Backup, Exportação e Dicionário Ortográfico",
-            font=ctk.CTkFont(size=18, weight="bold"),
-            text_color=config.COLORS["text_dark"],
-        )
-        self.lbl_title.pack(side="left", padx=15, pady=12)
+            self.lbl_title = ctk.CTkLabel(
+                self.header_card,
+                text="💾 Backup, Exportação e Dicionário Ortográfico",
+                font=ctk.CTkFont(size=18, weight="bold"),
+                text_color=config.COLORS["text_dark"],
+            )
+            self.lbl_title.pack(side="left", padx=15, pady=12)
 
-        # 2. Container com rolagem para as seções
-        self.scroll_container = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        self.scroll_container.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+            # 2. Container com rolagem para as seções
+            self.scroll_container = ctk.CTkScrollableFrame(self, fg_color="transparent")
+            self.scroll_container.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+        else:
+            self.scroll_container = ctk.CTkFrame(self, fg_color="transparent")
+            self.scroll_container.pack(fill="both", expand=True, padx=0, pady=0)
 
+        if "dictionary" in self._sections:
+            self._build_dictionary_card()
+        if "backup" in self._sections:
+            self._build_backup_card()
+        if "restore" in self._sections:
+            self._build_restore_card()
+        if "export" in self._sections:
+            self._build_export_card()
+
+    def _build_dictionary_card(self):
         # =====================================================================
         # Card 1: Dicionário Personalizado do Corretor Ortográfico
         # =====================================================================
@@ -169,6 +189,7 @@ class BackupView(ctk.CTkFrame):
         )
         self.dict_list_frame.pack(fill="x", padx=20, pady=(0, 18))
 
+    def _build_backup_card(self):
         # =====================================================================
         # Card 2: Criar Backup do Banco de Dados (Manual e Automático)
         # =====================================================================
@@ -404,6 +425,7 @@ class BackupView(ctk.CTkFrame):
         )
         self.lbl_auto_status.pack(side="left", fill="x", expand=True)
 
+    def _build_restore_card(self):
         # =====================================================================
         # Card 3: Restauração do Banco de Dados
         # =====================================================================
@@ -448,6 +470,7 @@ class BackupView(ctk.CTkFrame):
         )
         self.btn_restore.pack(anchor="w", padx=20, pady=(0, 20))
 
+    def _build_export_card(self):
         # =====================================================================
         # Card 4: Exportação de Anotações em Lote para TXT
         # =====================================================================

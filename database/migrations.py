@@ -31,6 +31,8 @@ from .schema import (
     CREATE_NOTE_IMAGE_LINKS_TABLE,
     CREATE_NOTE_IMAGES_INDEXES,
     CREATE_NOTE_IMAGES_TRIGGERS,
+    CREATE_CONFIGURACOES_TABLE,
+    CREATE_CONFIGURACOES_INDEXES,
 )
 from utils.text_utils import normalize_text
 
@@ -199,6 +201,36 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute(CREATE_LEMBRETES_TAREFAS_TABLE)
             conn.execute(CREATE_NOTE_IMAGES_TABLE)
             conn.execute(CREATE_NOTE_IMAGE_LINKS_TABLE)
+            conn.execute(CREATE_CONFIGURACOES_TABLE)
+
+            # Migração incremental segura da tabela CONFIGURACOES (caso faltem colunas em bancos existentes)
+            cfg_cols = {
+                row["name"].upper()
+                for row in conn.execute("PRAGMA table_info(CONFIGURACOES)").fetchall()
+            }
+            cfg_migrations = [
+                ("USER_ID", "INTEGER NOT NULL DEFAULT 0"),
+                ("TEMA", "TEXT NOT NULL DEFAULT 'claro'"),
+                ("COR_FUNDO", "TEXT NOT NULL DEFAULT '#F8FAFC'"),
+                ("COR_PAINEL", "TEXT NOT NULL DEFAULT '#FFFFFF'"),
+                ("COR_MENU", "TEXT NOT NULL DEFAULT '#F1F5F9'"),
+                ("COR_BOTAO", "TEXT NOT NULL DEFAULT '#E2E8F0'"),
+                ("COR_TEXTO", "TEXT NOT NULL DEFAULT '#0F172A'"),
+                ("COR_DESTAQUE", "TEXT NOT NULL DEFAULT '#2563EB'"),
+                ("COR_BORDA", "TEXT NOT NULL DEFAULT '#CBD5E1'"),
+                ("FONTE_GERAL", "TEXT NOT NULL DEFAULT 'Segoe UI'"),
+                ("TAMANHO_FONTE", "INTEGER NOT NULL DEFAULT 13"),
+                ("ESTILO_FONTE_GERAL", "TEXT NOT NULL DEFAULT 'normal'"),
+                ("FONTE_ANOTACAO", "TEXT NOT NULL DEFAULT 'Segoe UI'"),
+                ("TAMANHO_FONTE_ANOTACAO", "INTEGER NOT NULL DEFAULT 15"),
+                ("ESTILO_FONTE_ANOTACAO", "TEXT NOT NULL DEFAULT 'normal'"),
+                ("TAMANHO_FONTE_MENU", "INTEGER NOT NULL DEFAULT 13"),
+                ("FOTO_PERFIL", "TEXT NOT NULL DEFAULT ''"),
+                ("DATA_ALTERACAO", "TEXT NOT NULL DEFAULT ''"),
+            ]
+            for col_name, col_def in cfg_migrations:
+                if col_name not in cfg_cols:
+                    conn.execute(f"ALTER TABLE CONFIGURACOES ADD COLUMN {col_name} {col_def}")
 
             # Migração incremental: garante colunas theme_preference e CPF seguro em bancos já existentes
             # Importante: NÃO atribui CPF automaticamente a usuários legados (permanece NULL até preenchimento)
@@ -293,6 +325,11 @@ def init_db(db_path: Optional[str] = None) -> None:
                     conn.execute(stmt)
 
             for statement in CREATE_NOTE_IMAGES_INDEXES.strip().split(";"):
+                stmt = statement.strip()
+                if stmt:
+                    conn.execute(stmt)
+
+            for statement in CREATE_CONFIGURACOES_INDEXES.strip().split(";"):
                 stmt = statement.strip()
                 if stmt:
                     conn.execute(stmt)

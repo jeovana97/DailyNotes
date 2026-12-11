@@ -3,6 +3,7 @@ Testes unitários e de integração das máscaras padronizadas de Data (DD/MM/AA
 e Horário (HH:MM) e da validação estrita em todas as telas do aplicativo.
 """
 
+import datetime
 import os
 import tempfile
 import types
@@ -16,13 +17,16 @@ from database.migrations import init_db
 from services.authentication_service import AuthenticationService
 from utils.input_masks import (
     DATE_MASK_PLACEHOLDER,
+    DATE_QUICK_SHORTCUTS,
     TIME_MASK_PLACEHOLDER,
+    attach_cpf_mask,
     attach_date_mask,
     attach_time_mask,
     format_date_digits,
     format_time_digits,
     normalize_pasted_date,
     normalize_pasted_time,
+    resolve_date_shortcut,
     validate_br_date_strict,
     validate_hm_time_strict,
 )
@@ -140,8 +144,8 @@ class TestInputMasksInteractiveWidgets(unittest.TestCase):
         _type_string(ctrl, "05122026", state=0x8)
         self.assertEqual(entry.get(), "05/12/2026")
 
-        # Bloqueia letras e excesso de dígitos
-        _type_string(ctrl, "abc99", state=0x8)
+        # Bloqueia letras não-atalho e excesso de dígitos
+        _type_string(ctrl, "bcdxyz99", state=0x8)
         self.assertEqual(entry.get(), "05/12/2026")
 
         # BackSpace fluido: 1 BackSpace = 1 dígito real (não trava na barra)
@@ -265,6 +269,119 @@ class TestInputMasksInteractiveWidgets(unittest.TestCase):
 
         cal.destroy()
 
+    def test_date_quick_shortcuts_resolution_leap_years_and_boundaries(self):
+        """Valida cálculo exato dos 7 atalhos (A, O, H, I, F, Q, W), meses e anos bissextos."""
+        # Exemplo oficial de referência: 09/12/2026 (maiúsculas e minúsculas)
+        ref = datetime.date(2026, 12, 9)
+        expected = {
+            "A": "10/12/2026",
+            "a": "10/12/2026",
+            "O": "08/12/2026",
+            "o": "08/12/2026",
+            "H": "09/12/2026",
+            "h": "09/12/2026",
+            "I": "01/12/2026",
+            "i": "01/12/2026",
+            "F": "31/12/2026",
+            "f": "31/12/2026",
+            "Q": "01/01/2026",
+            "q": "01/01/2026",
+            "W": "31/12/2026",
+            "w": "31/12/2026",
+        }
+        for key, exp_val in expected.items():
+            self.assertEqual(resolve_date_shortcut(key, reference_date=ref), exp_val)
+
+        # Letras que não são atalho retornam None
+        for other in ("x", "b", "z", "1", ""):
+            self.assertIsNone(resolve_date_shortcut(other, reference_date=ref))
+
+        # Ano bissexto (2024) vs não bissexto (2025)
+        self.assertEqual(resolve_date_shortcut("f", datetime.date(2024, 2, 10)), "29/02/2024")
+        self.assertEqual(resolve_date_shortcut("a", datetime.date(2024, 2, 28)), "29/02/2024")
+        self.assertEqual(resolve_date_shortcut("o", datetime.date(2024, 3, 1)), "29/02/2024")
+
+        self.assertEqual(resolve_date_shortcut("f", datetime.date(2025, 2, 10)), "28/02/2025")
+        self.assertEqual(resolve_date_shortcut("a", datetime.date(2025, 2, 28)), "01/03/2025")
+        self.assertEqual(resolve_date_shortcut("o", datetime.date(2025, 3, 1)), "28/02/2025")
+
+        # Meses de 30 dias e virada de ano
+        self.assertEqual(resolve_date_shortcut("f", datetime.date(2026, 4, 15)), "30/04/2026")
+        self.assertEqual(resolve_date_shortcut("a", datetime.date(2026, 12, 31)), "01/01/2027")
+        self.assertEqual(resolve_date_shortcut("o", datetime.date(2026, 1, 1)), "31/12/2025")
+
+    def test_date_quick_shortcuts_interactive_editing_and_no_conflicts(self):
+        """
+        Valida preenchimento via atalhos em CTkEntry com máscara de data:
+        - Substitui campo vazio e também campo já preenchido;
+        - Permite continuar editando normalmente após o atalho;
+        - Não conflita com Ctrl+A / Ctrl+F / Alt;
+        - Não atua em campos de horário ou CPF.
+        """
+        fixed_ref = datetime.date(2026, 12, 9)
+        changes = []
+
+        date_entry = ctk.CTkEntry(self.root, placeholder_text=DATE_MASK_PLACEHOLDER)
+        date_entry.pack()
+        date_ctrl = attach_date_mask(
+            date_entry,
+            allow_empty=True,
+            on_change=changes.append,
+            date_reference_provider=lambda: fixed_ref,
+        )
+
+        time_entry = ctk.CTkEntry(self.root, placeholder_text=TIME_MASK_PLACEHOLDER)
+        time_entry.pack()
+        time_ctrl = attach_time_mask(time_entry, allow_empty=True)
+
+        cpf_entry = ctk.CTkEntry(self.root)
+        cpf_entry.pack()
+        cpf_ctrl = attach_cpf_mask(cpf_entry, allow_empty=True)
+
+        self.root.update()
+
+        # 1. Testa todos os 7 atalhos sequencialmente (mesmo com data já preenchida e NumLock ativo)
+        sequence = [
+            ("h", "09/12/2026"),
+            ("A", "10/12/2026"),
+            ("o", "08/12/2026"),
+            ("I", "01/12/2026"),
+            ("f", "31/12/2026"),
+            ("Q", "01/01/2026"),
+            ("w", "31/12/2026"),
+        ]
+        for key, expected in sequence:
+            res = _send_key(date_ctrl, char=key, keysym=key, state=0x8)
+            self.assertEqual(res, "break")
+            self.assertEqual(date_entry.get(), expected)
+            self.assertEqual(changes[-1], expected)
+
+        # 2. Permite continuar editando normalmente após preenchimento rápido (31/12/2026 -> 31/12/2027)
+        _send_key(date_ctrl, keysym="BackSpace", state=0x8)
+        self.assertEqual(date_entry.get(), "31/12/202")
+        _send_key(date_ctrl, char="7", keysym="7", state=0x8)
+        self.assertEqual(date_entry.get(), "31/12/2027")
+
+        # 3. Não conflita com Ctrl+A, Ctrl+F ou Alt+H (state=0x4 / 0x20000)
+        res_ctrl_a = _send_key(date_ctrl, char="\x01", keysym="a", state=0x4)
+        self.assertIsNone(res_ctrl_a)
+        self.assertEqual(date_entry.get(), "31/12/2027")
+
+        res_ctrl_f = _send_key(date_ctrl, char="\x06", keysym="f", state=0x4)
+        self.assertIsNone(res_ctrl_f)
+        self.assertEqual(date_entry.get(), "31/12/2027")
+
+        # 4. Atalhos de data NÃO atuam em campos de Horário nem de CPF
+        for key in DATE_QUICK_SHORTCUTS:
+            _send_key(time_ctrl, char=key, keysym=key, state=0x8)
+            _send_key(cpf_ctrl, char=key, keysym=key, state=0x8)
+        self.assertEqual(time_entry.get(), "")
+        self.assertEqual(cpf_entry.get(), "")
+
+        date_entry.destroy()
+        time_entry.destroy()
+        cpf_entry.destroy()
+
 
 class TestInputMasksAcrossViews(unittest.TestCase):
     def setUp(self):
@@ -305,6 +422,14 @@ class TestInputMasksAcrossViews(unittest.TestCase):
                 search_view.execute_search()
                 mock_msg.assert_called_once()
                 self.assertEqual(mock_msg.call_args[0][1], "Data Inválida")
+
+            # Atalhos rápidos de data funcionam em SearchView (substituindo data já preenchida)
+            today_str = datetime.date.today().strftime("%d/%m/%Y")
+            first_year_str = datetime.date(datetime.date.today().year, 1, 1).strftime("%d/%m/%Y")
+            _send_key(search_view.entry_start_date._input_mask, char="h", keysym="h", state=0x8)
+            self.assertEqual(search_view.entry_start_date.get(), today_str)
+            _send_key(search_view.entry_end_date._input_mask, char="Q", keysym="Q", state=0x8)
+            self.assertEqual(search_view.entry_end_date.get(), first_year_str)
 
             # 2. SchedulesView (Filtros De / Até)
             app.navigate_to("schedules")
@@ -376,7 +501,13 @@ class TestInputMasksAcrossViews(unittest.TestCase):
                         self.assertEqual(mock_msg.call_args[0][1], "Data Inválida")
                         self.assertIsNone(dlg.result)
 
-                    # Corrige data para válida e testa horário inválido incompleto
+                    # Corrige data para válida via atalho 'W' (31/12 do ano atual) e depois testa manual
+                    _send_key(dlg.entry_start_date._input_mask, char="i", keysym="i", state=0x8)
+                    expected_start_month = datetime.date(
+                        datetime.date.today().year, datetime.date.today().month, 1
+                    ).strftime("%d/%m/%Y")
+                    self.assertEqual(dlg.entry_start_date.get(), expected_start_month)
+
                     dlg.entry_due_date.delete(0, "end")
                     _type_string(dlg.entry_due_date._input_mask, "28022026", state=0x8)
                     self.assertEqual(dlg.entry_due_date.get(), "28/02/2026")

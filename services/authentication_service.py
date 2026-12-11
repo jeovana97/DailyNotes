@@ -279,8 +279,8 @@ def _format_lockout_duration(seconds: int) -> str:
 
 
 class AuthenticationService:
-    # Chave provisória permitida APENAS para contas legadas ativas sem CPF cadastrado,
-    # exigindo obrigatoriamente o cadastro de um CPF real válido antes de redefinir a senha.
+    # Chave provisória permitida APENAS para contas de Administrador legadas ativas sem CPF
+    # cadastrado, exigindo obrigatoriamente o cadastro de um CPF real válido antes de redefinir a senha.
     LEGACY_NO_CPF_RECOVERY_KEY = "11111111111"
 
     # Política de proteção contra força bruta na recuperação de senha por CPF
@@ -319,15 +319,21 @@ class AuthenticationService:
         self,
         cpf: Optional[str],
         require_cpf: bool,
+        missing_msg: Optional[str] = None,
     ) -> Tuple[bool, Optional[str], Optional[str], str, str]:
         """
         Valida e prepara (ok, cpf_hash, cpf_lookup_digest, cpf_last2, error_msg).
-        Se `cpf is None` e `require_cpf=False`, retorna campos vazios/NULL (sem gerar CPF automático).
+        Se `cpf` estiver vazio/None e `require_cpf=False`, retorna campos vazios/NULL (sem gerar CPF automático).
+        Quando informado (mesmo sendo opcional), valida estritamente formato e dígitos verificadores.
         """
-        if cpf is None and not require_cpf:
-            return True, None, None, "", ""
+        clean_cpf = (cpf or "").strip()
+        if not clean_cpf:
+            if not require_cpf:
+                return True, None, None, "", ""
+            if missing_msg:
+                return False, None, None, "", missing_msg
 
-        valid_c, digits, msg_c = validate_cpf(cpf or "")
+        valid_c, digits, msg_c = validate_cpf(clean_cpf)
         if not valid_c:
             return False, None, None, "", msg_c
 
@@ -387,7 +393,9 @@ class AuthenticationService:
             return None, "O nome completo não pode estar em branco."
 
         ok_cpf, cpf_hash, cpf_digest, cpf_last2, msg_cpf = self._prepare_cpf_fields(
-            cpf, require_cpf=require_cpf
+            cpf,
+            require_cpf=require_cpf,
+            missing_msg="O CPF é obrigatório para o usuário Administrador.",
         )
         if not ok_cpf:
             return None, msg_cpf
@@ -462,10 +470,11 @@ class AuthenticationService:
         can_view_all_diaries: bool = False,
         is_active: bool = True,
         cpf: Optional[str] = None,
-        require_cpf: bool = False,
+        require_cpf: Optional[bool] = None,
     ) -> Tuple[Optional[User], str]:
         """
         Cria um novo usuário no sistema. Requer perfil de administrador.
+        Por padrão, o CPF é obrigatório apenas para o perfil 'admin' e opcional para usuários comuns ('user').
         """
         if not creator.is_admin:
             return None, "Apenas administradores podem cadastrar novos usuários."
@@ -481,13 +490,17 @@ class AuthenticationService:
         if not full_name or not full_name.strip():
             return None, "O nome completo não pode estar em branco."
 
+        role = "admin" if role == "admin" else "user"
+        must_require_cpf = (role == "admin") if require_cpf is None else bool(require_cpf)
+
         ok_cpf, cpf_hash, cpf_digest, cpf_last2, msg_cpf = self._prepare_cpf_fields(
-            cpf, require_cpf=require_cpf
+            cpf,
+            require_cpf=must_require_cpf,
+            missing_msg="O CPF é obrigatório para usuários com perfil de Administrador." if role == "admin" else None,
         )
         if not ok_cpf:
             return None, msg_cpf
 
-        role = "admin" if role == "admin" else "user"
         # Apenas admins podem ter permissão de ver outros diários
         can_view = 1 if (role == "admin" and can_view_all_diaries) else 0
         active_val = 1 if is_active else 0
@@ -546,12 +559,13 @@ class AuthenticationService:
         username: str,
         full_name: str,
         password: str,
-        cpf: str = "",
+        cpf: Optional[str] = "",
     ) -> Tuple[Optional[User], str]:
         """
         Cadastra um novo usuário no sistema (auto-cadastro pelo botão da tela de Login).
-        Exige CPF válido obrigatório para habilitar a recuperação de senha.
         Cria o usuário com perfil padrão ('user') e ativo.
+        Para usuários comuns, o CPF é opcional; quando informado, é validado e vinculado
+        para habilitar a recuperação de senha por CPF.
         """
         valid_u, msg_u = validate_username(username)
         if not valid_u:
@@ -565,7 +579,7 @@ class AuthenticationService:
             return None, "O nome completo não pode estar em branco."
 
         ok_cpf, cpf_hash, cpf_digest, cpf_last2, msg_cpf = self._prepare_cpf_fields(
-            cpf, require_cpf=True
+            cpf, require_cpf=False
         )
         if not ok_cpf:
             return None, msg_cpf
@@ -579,16 +593,17 @@ class AuthenticationService:
                 return None, f"O nome de usuário '{username.strip()}' já está em uso."
 
             # Evita enumerar se determinado CPF já possui cadastro no sistema pelo formulário público
-            cursor.execute(
-                "SELECT id FROM users WHERE cpf_lookup_digest = ?",
-                (cpf_digest,),
-            )
-            if cursor.fetchone():
-                return (
-                    None,
-                    "Não foi possível concluir o cadastro com os dados informados. "
-                    "Verifique o CPF digitado ou entre em contato com o administrador.",
+            if cpf_digest:
+                cursor.execute(
+                    "SELECT id FROM users WHERE cpf_lookup_digest = ?",
+                    (cpf_digest,),
                 )
+                if cursor.fetchone():
+                    return (
+                        None,
+                        "Não foi possível concluir o cadastro com os dados informados. "
+                        "Verifique o CPF digitado ou entre em contato com o administrador.",
+                    )
 
             now = get_current_timestamp()
             pwd_hash = hash_password(password)
@@ -778,16 +793,67 @@ class AuthenticationService:
         conn.execute("DELETE FROM password_recovery_attempts WHERE attempt_key = ?", (user_key,))
         conn.execute("DELETE FROM password_recovery_attempts WHERE attempt_key = '__global__'")
 
+    def check_password_recovery_requirement(self, username: str) -> Tuple[str, str]:
+        """
+        Etapa 1 da recuperação de senha: determina se o fluxo deve solicitar o CPF
+        para o usuário informado ou orientar a redefinição pelo Administrador.
+
+        Retorna `(modo, mensagem)`:
+        - `'invalid'`: nome de usuário não informado.
+        - `'locked'`: conta ou recuperação global temporariamente bloqueada por rate limiting.
+        - `'admin_reset_required'`: usuário comum ativo SEM CPF cadastrado — não solicita CPF
+          e orienta que a redefinição de senha seja feita pelo Administrador no painel de Usuários.
+        - `'require_cpf'`: usuário possui CPF cadastrado, é Administrador legado sem CPF, ou
+          conta inexistente/inativa (mantendo proteção contra enumeração na validação do CPF).
+        """
+        clean_user = (username or "").strip()
+        if not clean_user:
+            return "invalid", "Informe o nome de usuário."
+
+        user_key = self._recovery_user_attempt_key(clean_user)
+        now_epoch = time.time()
+
+        conn = get_connection(self.db_path)
+        try:
+            self._ensure_cpf_and_recovery_schema(conn)
+
+            is_locked, wait_secs = self._check_recovery_lockout(conn, [user_key, "__global__"], now_epoch)
+            if is_locked:
+                return (
+                    "locked",
+                    f"Muitas tentativas de recuperação. Aguarde {_format_lockout_duration(wait_secs)} "
+                    "antes de tentar novamente.",
+                )
+
+            row = conn.execute(
+                "SELECT role, is_active, cpf_hash FROM users WHERE username = ? COLLATE NOCASE",
+                (clean_user,),
+            ).fetchone()
+
+            if row and bool(row["is_active"]) and row["role"] != "admin" and not row["cpf_hash"]:
+                return (
+                    "admin_reset_required",
+                    "Esta conta não possui CPF cadastrado para recuperação automática. "
+                    "Solicite a um Administrador a redefinição de sua senha no painel de Usuários.",
+                )
+
+            return (
+                "require_cpf",
+                "Informe o CPF cadastrado na conta para validar sua identidade e cadastrar uma nova senha.",
+            )
+        finally:
+            conn.close()
+
     def verify_password_recovery_identity(
         self,
         username: str,
         cpf: str,
     ) -> Tuple[Optional[str], str]:
         """
-        Etapa 1 da recuperação de senha:
+        Etapa de validação de identidade na recuperação de senha:
         - Aplica proteção persistente contra tentativas repetidas (rate limit + bloqueio progressivo).
-        - Valida se o usuário ativo possui o CPF informado cadastrado.
-        - Caso o usuário ativo ainda NÃO possua CPF cadastrado e informe `111.111.111-11`,
+        - Valida se o usuário ativo possui o CPF informado cadastrado (seja Administrador ou usuário comum com CPF).
+        - Caso uma conta ativa de Administrador legado ainda NÃO possua CPF cadastrado e informe `111.111.111-11`,
           emite um token de recuperação marcado com `requires_cpf_registration=True`, exigindo
           obrigatoriamente o cadastro de um CPF verdadeiro antes de permitir a redefinição da senha.
         - Nunca revela se um CPF ou usuário específico existe no banco (mensagens idênticas + anti-timing).
@@ -835,9 +901,9 @@ class AuthenticationService:
             matched_user: Optional[User] = None
 
             if is_legacy_bootstrap:
-                # Chave 111.111.111-11 só vale para conta ativa que AINDA NÃO possui CPF cadastrado
+                # Chave 111.111.111-11 só vale para conta ativa de Administrador legado que AINDA NÃO possui CPF cadastrado
                 verify_cpf(cpf_digits, _get_dummy_cpf_hash())
-                if row and bool(row["is_active"]) and not row["cpf_hash"]:
+                if row and bool(row["is_active"]) and row["role"] == "admin" and not row["cpf_hash"]:
                     matched = True
                     requires_cpf_registration = True
                     matched_user = User.from_row(row)
@@ -1158,10 +1224,13 @@ class AuthenticationService:
         role: str,
         can_view_all_diaries: bool,
         is_active: bool,
+        require_cpf_for_admin: bool = False,
     ) -> Tuple[bool, str]:
         """Atualiza permissões e status de ativação de um usuário."""
         if not requester.is_admin:
             return False, "Apenas administradores podem alterar permissões."
+
+        role = "admin" if role == "admin" else "user"
 
         # Se for o próprio administrador, não permite desativar a si mesmo ou remover o perfil de admin
         if requester.id == target_user_id:
@@ -1170,7 +1239,22 @@ class AuthenticationService:
 
         conn = get_connection(self.db_path)
         try:
+            self._ensure_cpf_and_recovery_schema(conn)
             cursor = conn.cursor()
+            if require_cpf_for_admin and role == "admin":
+                target_row = cursor.execute(
+                    "SELECT cpf_hash FROM users WHERE id = ?",
+                    (target_user_id,),
+                ).fetchone()
+                if not target_row:
+                    return False, "Usuário não encontrado."
+                if not target_row["cpf_hash"]:
+                    return (
+                        False,
+                        "O CPF é obrigatório para usuários com perfil de Administrador. "
+                        "Informe um CPF válido antes de atribuir o perfil de Administrador.",
+                    )
+
             now = get_current_timestamp()
             can_view = 1 if (role == "admin" and can_view_all_diaries) else 0
             cursor.execute(

@@ -1,6 +1,6 @@
 # Diário de Anotações Inteligente (DailyNotes) 📓
 
-**Versão atual:** `1.10.0`
+**Versão atual:** `1.11.0`
 
 O **Diário de Anotações Inteligente (DailyNotes)** é um sistema desktop completo para Windows, desenvolvido em **Python** e **CustomTkinter**, projetado para centralizar, organizar e consultar tanto **anotações diárias por data** quanto **notas técnicas/permanentes organizadas em pastas e subpastas**.
 
@@ -14,10 +14,11 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 - **Registro Diário Organizado:** Uma anotação centralizada para cada data do calendário por usuário, evitando arquivos duplicados.
 - **Navegação Rápida:** Botões **◀ Anterior**, **📅 Hoje** e **Próximo ▶** para alternar rapidamente entre os dias.
 - **Salvamento Manual e Automático:** Botão **💾 Salvar (Ctrl+S)** e chave de **Salvamento Automático** após segundos de inatividade, com indicador de status em tempo real (`🟢 Salvo`, `⚪ Alterações não salvas *`).
-- **Formatação de Texto (Fonte, Tamanho, Negrito, Itálico, Sublinhado, Riscado, MAIÚSCULO, minúsculo, XML e SQL com Cores):**
+- **Formatação de Texto (Fonte, Tamanho, Negrito, Itálico, Sublinhado, Riscado, Listas Multiníveis, MAIÚSCULO, minúsculo, XML e SQL Profissional com Cores):**
   - **Fonte, Tamanho e Estilos (`B`, `I`, `U`, `S`):** Selecione a família da fonte, o tamanho e combine **Negrito (`Ctrl+B`)**, **Itálico (`Ctrl+I`)**, **Sublinhado (`Ctrl+U`)** e **Riscado** sobre trechos selecionados ou no texto inteiro, com persistência automática sem afetar a pesquisa FTS5 ou a exportação, e suporte completo a **Desfazer (`Ctrl+Z`) / Refazer (`Ctrl+Y`)** para todas as edições e botões de ação.
+  - **Listas Multiníveis (Numeradas e Marcadores):** Crie hierarquias automáticas (`1.`, `1.1.`, `1.1.1.`, `1.2.`, `2.` ou marcadores `•`, `◦`, `▪`, `▫`) utilizando **`Tab`**, **`Shift + Tab`**, **`Enter`**, **`Shift + Enter`** e controles visuais da barra de ferramentas, com renumeração automática e preservação em cópia/colagem.
   - **🔠 MAIÚSCULO** e **🔡 minúsculo:** Selecione qualquer trecho no texto (ou no título da nota) e converta instantaneamente para letras maiúsculas ou minúsculas.
-  - **</> XML (Cor)** e **🗄️ SQL (Cor):** Formata (indenta tags XML ou padroniza cláusulas/comandos SQL) e aplica **destaque de sintaxe colorido** (tags, atributos, valores, comandos `SELECT`, `FROM`, `WHERE`, `JOIN`, funções, strings e comentários).
+  - **</> XML (Cor)** e **🗄️ SQL:** Formata e indenta tags XML ou comandos SQL (com análise léxica/sintática real voltada a **Oracle SQL**, alinhamento vertical de `SELECT`/`FROM`/`WHERE`/`JOIN`/`GROUP BY`/`ORDER BY`/subconsultas, preservação de funções Oracle como `DECODE`, `NVL`, `NVL2`, `TO_DATE`, `TRUNC`, fonte monoespaçada `Consolas` persistente e **auto-identação SQL automática ao pressionar `Enter`**) com destaque de sintaxe colorido.
 - **Colagem Inteligente e Imagens Inline (`🖼️`):**
   - Insira imagens do computador ou cole prints da área de transferência diretamente no corpo das notas (no **Diário do Dia**, em **Notas & Pastas** e nas janelas de leitura/edição), respeitando a posição exata no texto, com miniatura nítida, visualização ampliada com zoom, exclusão durante edição e suporte completo a `Ctrl+Z`/`Ctrl+Y`.
   - Os arquivos de imagem ficam armazenados na pasta dedicada `images/` na raiz do aplicativo (com caminhos relativos portáteis e deduplicação SHA-256), mantendo o banco SQLite leve.
@@ -39,7 +40,7 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 - **Pesquisa Exclusiva por Nome da Nota:** Possui barra de busca própria no topo da árvore lateral que filtra instantaneamente pelo título da nota (mantendo essas notas isoladas da Pesquisa Avançada do Diário).
 
 ### 3. ✅ Agendamentos & Tarefas (Gerenciador Estilo Microsoft To Do)
-- **Cadastro Completo de Tarefas:** Cadastre atividades com **Título**, **Descrição inicial**, **Data de início**, **Data prevista**, **Horário (opcional)**, **Prioridade** (Baixa, Média, Alta, Urgente), **Status** (Pendente, Em andamento, Concluída, Cancelada), **Categoria** e **Lembretes**, com máscaras automáticas padronizadas de data (`DD/MM/AAAA`) e horário (`HH:MM`) e validação estrita em todos os campos de data e hora do aplicativo (cadastros, tarefas, agendamentos, filtros, calendário e backup automático).
+- **Cadastro Completo de Tarefas:** Cadastre atividades com **Título**, **Descrição inicial**, **Data de início**, **Data prevista**, **Horário (opcional)**, **Prioridade** (Baixa, Média, Alta, Urgente), **Status** (Pendente, Em andamento, Concluída, Cancelada), **Categoria** e **Lembretes**, com máscaras automáticas padronizadas de data (`DD/MM/AAAA`) e horário (`HH:MM`), atalhos de preenchimento rápido em todos os campos de data (`A` amanhã, `O` ontem, `H` hoje, `I` início do mês, `F` fim do mês, `Q` 01/01, `W` 31/12) e validação estrita em todo o aplicativo.
 - **Histórico Cronológico de Andamento (Adaptativo, Copiável e Protegido):** Registre atualizações e observações ao longo da execução dentro de cada tarefa, preservando todos os registros anteriores com data, horário e status no momento. Cada item do histórico adapta sua altura ao tamanho do texto e permite selecionar/copiar o conteúdo; além disso, o botão dedicado **`📜 Histórico`** em cada card abre uma tela cronológica estritamente em modo **🔒 Somente visualização** (sem permitir edição ou exclusão dos registros).
 - **Painel de Produtividade, Grid Adaptativo e Tela Dedicada de Detalhes:** Indicadores clicáveis (*Pendentes*, *Em andamento*, *Concluídas*, *Atrasadas*, *Para hoje*), **8 abas de visualização**, destaque das tarefas do dia, pesquisa por título/descrição/andamento, filtros por período/status/prioridade, ordenação por 4 critérios e grid em largura total que adapta o tamanho dos campos ao conteúdo da tarefa exibindo a **última anotação registrada**. Ao clicar em uma tarefa (ou em **`🔍 Detalhes`**), abre-se uma nova janela dedicada com as **Informações Gerais** em modo **🔒 Somente visualização**, opções de edição/ações e o histórico completo.
 - **Notificações Nativas do Windows (Toast) Vinculadas às Tarefas:** Suporte a lembrete em data/horário específicos (com repetição), aviso no dia do vencimento, aviso antecipado e lembrete diário de tarefa atrasada (sem repetições indevidas), com botões de ação direta para abrir a tarefa ou adiar o aviso.
@@ -64,10 +65,13 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 - **Tratamento de Conflitos:** Escolha entre **Ignorar**, **Substituir** ou **Mesclar (Anexar)** caso já exista uma nota com o mesmo nome na pasta escolhida.
 - **Histórico do Último TXT Importado:** Exibe no topo da tela um card destacando o **📄 Último TXT Importado** (nome do arquivo, pasta de destino e data/hora da importação), com botão rápido **🗂️ Abrir em Notas & Pastas**.
 
-### 7. 💾 Exportar, Backup Automático e Dicionário Ortográfico
-- **🔤 Dicionário do Corretor Ortográfico:**
-  - Visualize todas as palavras personalizadas adicionadas ao corretor ortográfico.
-  - Adicione novas palavras (siglas, termos técnicos, comandos) ou remova palavras cadastradas a qualquer momento.
+### 7. ⚙️ Configurações, Personalização, Backup e Dicionário Ortográfico
+- **🎨 Personalização Completa (Temas, Cores, Fontes e Foto de Perfil):**
+  - **11 Temas Disponíveis:** *Claro (padrão)*, *Escuro*, *Azul*, *Roxo*, *Lilás*, *Rosa*, *Vermelho*, *Amarelo*, *Laranja*, *Verde* e *Personalizado*, com painel de **pré-visualização instantânea** antes de aplicar ou salvar.
+  - **Cores Personalizadas:** Personalize individualmente fundo da janela, painéis, menus, botões, textos, destaque/seleção e bordas/divisórias com seletor nativo de cores ou HEX.
+  - **Fontes e Textos:** Escolha entre as fontes instaladas no Windows (Arial, Calibri, Segoe UI, Verdana e outras), definindo família, tamanho e estilo (*Normal* ou *Negrito*) para a fonte geral do aplicativo, fonte/tamanho da área de anotações e tamanho dos menus/botões.
+  - **Foto de Perfil:** Adicione, substitua ou remova sua foto de perfil (JPG, JPEG ou PNG) com exibição circular na área de identificação do usuário (ou avatar padrão com iniciais), armazenando apenas o caminho sem duplicação de arquivos.
+  - **Persistência no SQLite (`CONFIGURACOES`):** Preferências salvas por usuário sem duplicidade, carregadas automaticamente ao abrir o aplicativo, com botões **Pré-visualizar**, **Aplicar**, **Salvar Configurações**, **Restaurar Padrão** (apenas visual, sem apagar anotações) e **Cancelar**.
 - **🛡️ Cópia de Segurança Manual e Automática (`.db` + Imagens Incrementais):**
   - **Backup Manual e Incremental de Imagens:** Gera a qualquer momento uma cópia íntegra do banco SQLite (`conn.backup()`) acompanhada de **backup incremental da pasta `images/`** em duas fases: copia somente imagens novas ou modificadas, não recopia arquivos inalterados e sincroniza exclusões com segurança somente após a conclusão bem-sucedida do backup.
   - **⏰ Configuração de Backup Automático:**
@@ -75,11 +79,12 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
     - O sistema monitora o agendamento em segundo plano e gera automaticamente o arquivo `.db` (com sincronização incremental das imagens) na pasta configurada, exibindo o registro do último backup gerado.
 - **🔄 Restauração Segura:** Valida o arquivo `.db`/`.bak` selecionado, restaura o banco SQLite junto com todas as imagens vinculadas e cria uma cópia preventiva de segurança antes de restaurar.
 - **📂 Exportação em Lote para TXT:** Exporta todas as anotações do diário para uma pasta em arquivos individuais `DD MM AAAA.txt`.
+- **🔤 Outras Configurações e Dicionário Ortográfico:** Gerencie palavras personalizadas do corretor ortográfico (adicionar/remover) e acesse rapidamente opções de conta, CPF, senha, atalhos e atualizações.
 
-### 8. 🎨 Tema Persistente, Novidades e Controle de Usuários
-- **Modo Escuro e Modo Claro Persistentes:** A escolha entre **Modo Escuro** e **Modo Claro** no rodapé da barra lateral é salva automaticamente no perfil do usuário e restaurada sempre que ele fizer login novamente.
+### 8. ⌨️ Atalhos do Sistema, Novidades e Controle de Usuários
+- **⌨️ Atalhos do Sistema:** Botão dedicado acima de **✨ Novidades** na barra lateral que abre uma janela centralizada e pesquisável listando todos os atalhos de teclado implementados no aplicativo.
 - **✨ Novidades Offline:** Botão dedicado na barra lateral para consultar o histórico completo de novidades e melhorias de cada versão diretamente no aplicativo, sem necessidade de internet.
-- **Gerenciamento de Usuários (Admin), Login Memorizado e Recuperação de Senha por CPF:** Cadastro de novos usuários com **CPF obrigatório** (máscara `000.000.000-00` e validação dos dígitos verificadores), ativação/desativação de contas, redefinição de senhas (criptografia **Argon2id**), fluxo **Esqueci minha senha** na tela de login validando o CPF cadastrado (com armazenamento seguro por hash, proteção anti-enumeração e bloqueio progressivo contra tentativas repetidas), solicitação de cadastro de CPF no próximo acesso para contas existentes, opção **Salvar usuário e senha** com proteção nativa **Windows DPAPI** e troca rápida de usuário sem sair da sessão.
+- **Gerenciamento de Usuários (Admin), Login Memorizado e Recuperação de Senha por CPF:** Cadastro de usuários com **CPF obrigatório apenas para Administradores** (opcional para usuários comuns, com máscara `000.000.000-00` e validação dos dígitos verificadores), ativação/desativação de contas, redefinição de senhas (criptografia **Argon2id**), fluxo **Esqueci minha senha** na tela de login validando o CPF cadastrado (armazenamento seguro por hash, proteção anti-enumeração e bloqueio progressivo contra tentativas repetidas), opção **Salvar usuário e senha** com proteção nativa **Windows DPAPI** e troca rápida de usuário sem sair da sessão.
 
 ---
 

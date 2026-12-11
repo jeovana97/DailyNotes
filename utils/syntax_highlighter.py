@@ -12,6 +12,10 @@ from utils.editor_history import (
     record_history_after_action,
     reset_editor_history,
 )
+from utils.sql_formatter import (
+    format_sql_statement,
+    find_sql_line_blocks,
+)
 
 
 # Paleta de cores para Syntax Highlighting (Modo Claro, Modo Escuro)
@@ -181,14 +185,40 @@ def _apply_tag_batches(text_widget: tk.Text, batches: Dict[str, List[str]]) -> N
                 text_widget.tag_add(tag_name, *flat_indices[i : i + CHUNK])
 
 
+def _ensure_rich_text_tag_priority(text_widget: tk.Text) -> None:
+    """
+    Garante que tags de fonte composta (ex.: Consolas nos blocos SQL, Negrito/Itálico),
+    sublinhado/riscado, destaques de busca e seleção permaneçam sempre acima das tags de sintaxe.
+    """
+    try:
+        existing = text_widget.tag_names()
+        for tag_name in existing:
+            if tag_name.startswith("rt_comp::"):
+                text_widget.tag_raise(tag_name)
+        for top_tag in (
+            "rt_underline",
+            "rt_overstrike",
+            "search_highlight",
+            "search_highlight_current",
+            "sel",
+        ):
+            if top_tag in existing:
+                text_widget.tag_raise(top_tag)
+    except Exception:
+        pass
+
+
 def configure_syntax_tags(text_widget: tk.Text, force: bool = False) -> None:
     """
     Configura as tags de cores de sintaxe (XML e SQL) de acordo com o tema atual (Claro/Escuro).
     Mantém cache do modo aplicado no widget para evitar reconfigurações redundantes.
+    Não força família/tamanho fixo nas tags SQL para preservar o alinhamento monoespaçado
+    e a compatibilidade com negrito, itálico, sublinhado e riscado do editor.
     """
     try:
         mode = ctk.get_appearance_mode()
         if not force and getattr(text_widget, "_syntax_tags_mode", None) == mode:
+            _ensure_rich_text_tag_priority(text_widget)
             return
 
         is_dark = (mode == "Dark")
@@ -196,15 +226,14 @@ def configure_syntax_tags(text_widget: tk.Text, force: bool = False) -> None:
 
         for tag_name, color_pair in SYNTAX_COLORS.items():
             color = color_pair[idx]
-            if tag_name in ("syntax_xml_tag", "syntax_sql_keyword", "syntax_sql_function"):
+            if tag_name == "syntax_xml_tag":
                 text_widget.tag_configure(tag_name, foreground=color, font=("Segoe UI", 11, "bold"))
-            elif tag_name in ("syntax_xml_comment", "syntax_sql_comment"):
+            elif tag_name == "syntax_xml_comment":
                 text_widget.tag_configure(tag_name, foreground=color, font=("Segoe UI", 11, "italic"))
             else:
                 text_widget.tag_configure(tag_name, foreground=color)
 
-        # Garante que a seleção de texto ('sel') fique sempre visível acima das cores de sintaxe
-        text_widget.tag_raise("sel")
+        _ensure_rich_text_tag_priority(text_widget)
         text_widget._syntax_tags_mode = mode
     except Exception:
         pass
@@ -358,43 +387,13 @@ def format_xml_string(raw_text: str) -> str:
 
 def format_sql_string(raw_text: str) -> str:
     """
-    Formata código SQL/PLSQL:
-    - Converte palavras-chave e funções SQL para MAIÚSCULAS (preservando strings e comentários intactos).
-    - Se a query estiver em uma única linha longa, organiza as cláusulas principais em linhas.
+    Formata e indenta comandos SQL/Oracle utilizando análise léxica e sintática real
+    (padrão River Alignment estilo Oracle SQL Developer / PL/SQL Developer).
+    Preserva integralmente lógica, strings, comentários, parâmetros, aliases e funções Oracle.
     """
     if not raw_text or not raw_text.strip():
         return raw_text
-
-    # Protege comentários e strings durante a conversão de keywords com busca O(log P)
-    protected_spans: List[Tuple[int, int]] = []
-    for m in _RE_SQL_COMMENT.finditer(raw_text):
-        protected_spans.append((m.start(), m.end()))
-    for m in _RE_SQL_STRING.finditer(raw_text):
-        protected_spans.append((m.start(), m.end()))
-    protected_index = _IntervalIndex(protected_spans)
-
-    def _replace_word(match: re.Match) -> str:
-        if protected_index.contains(match.start()):
-            return match.group(0)
-        word = match.group(1)
-        upper_w = word.upper()
-        if upper_w in SQL_KEYWORDS or upper_w in SQL_FUNCTIONS:
-            return upper_w
-        return word
-
-    result = _RE_SQL_WORD.sub(_replace_word, raw_text)
-
-    # Se for uma consulta em linha única com mais de 70 caracteres, quebra nas cláusulas principais
-    non_empty_lines = [ln for ln in result.strip().splitlines() if ln.strip()]
-    if len(non_empty_lines) == 1 and len(non_empty_lines[0]) > 70:
-        clause_pattern = re.compile(
-            r"\s+\b(FROM|WHERE|INNER\s+JOIN|LEFT\s+(?:OUTER\s+)?JOIN|RIGHT\s+(?:OUTER\s+)?JOIN|"
-            r"FULL\s+(?:OUTER\s+)?JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|UNION(?:\s+ALL)?|VALUES|SET)\b",
-            re.IGNORECASE,
-        )
-        result = clause_pattern.sub(lambda m: f"\n{m.group(1).upper()}", result)
-
-    return result
+    return format_sql_statement(raw_text)
 
 
 def _collect_xml_batches(
@@ -543,6 +542,7 @@ def highlight_xml_range(text_widget: tk.Text, start_idx: str = "1.0", end_idx: s
     batches: Dict[str, List[str]] = {}
     _collect_xml_batches(segment, mapper, batches)
     _apply_tag_batches(text_widget, batches)
+    _ensure_rich_text_tag_priority(text_widget)
 
 
 def highlight_sql_range(text_widget: tk.Text, start_idx: str = "1.0", end_idx: str = "end") -> None:
@@ -558,6 +558,7 @@ def highlight_sql_range(text_widget: tk.Text, start_idx: str = "1.0", end_idx: s
     batches: Dict[str, List[str]] = {}
     _collect_sql_batches(segment, mapper, batches)
     _apply_tag_batches(text_widget, batches)
+    _ensure_rich_text_tag_priority(text_widget)
 
 
 def format_and_highlight_xml(ctk_textbox: ctk.CTkTextbox, indent_xml: bool = True) -> bool:
@@ -628,13 +629,98 @@ def format_and_highlight_xml(ctk_textbox: ctk.CTkTextbox, indent_xml: bool = Tru
         return True
 
 
+def _apply_sql_monospace_range(
+    ctk_textbox: ctk.CTkTextbox,
+    start_idx: str,
+    end_idx: str,
+    preserved_tags: Optional[List[str]] = None,
+) -> None:
+    """
+    Aplica fonte monoespaçada ('Consolas') ao intervalo SQL formatado via RichTextController
+    para garantir alinhamento vertical exato no editor e persistência no formatting_json.
+    """
+    rich_text = getattr(ctk_textbox, "_rich_text", None)
+    if rich_text is None:
+        return
+    try:
+        tb = ctk_textbox._textbox
+        s_idx = tb.index(start_idx)
+        e_idx = tb.index(end_idx)
+        if tb.compare(s_idx, ">=", e_idx):
+            return
+
+        if preserved_tags:
+            for tag_name in preserved_tags:
+                tb.tag_add(tag_name, s_idx, e_idx)
+
+        rich_text._clear_prefix_tags_in_range("rt_family::", s_idx, e_idx)
+        if rich_text.base_family != "Consolas":
+            tb.tag_add("rt_family::Consolas", s_idx, e_idx)
+        rich_text._recompute_composite_fonts(s_idx, e_idx)
+    except Exception:
+        pass
+
+
+def _infer_sql_base_indent(block_text: str) -> int:
+    """Infere recuo base uniforme quando o bloco SQL começa indentado na 1ª linha."""
+    first_non_empty = next((ln for ln in block_text.split("\n") if ln.strip()), "")
+    if not first_non_empty:
+        return 0
+    leading = len(first_non_empty) - len(first_non_empty.lstrip(" "))
+    upper_lead = first_non_empty.lstrip(" ").upper()
+    if upper_lead.startswith(("SELECT", "WITH", "UPDATE", "INSERT", "DELETE", "MERGE")):
+        return leading
+    return 0
+
+
+def _collect_window_line_numbers(text_widget: tk.Text, start_idx: str = "1.0", end_idx: str = "end-1c") -> set:
+    """Coleta números de linha (1-based) que contêm janelas embutidas (ex.: imagens inline)."""
+    skip_lines = set()
+    try:
+        for _k, _v, idx_str in text_widget.dump(start_idx, end_idx, window=True):
+            try:
+                skip_lines.add(int(str(idx_str).split(".")[0]))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return skip_lines
+
+
+def _collect_full_span_rich_tags(
+    ctk_textbox: ctk.CTkTextbox,
+    start_idx: str,
+    end_idx: str,
+) -> List[str]:
+    """
+    Identifica tags de formatação rica (B/I/U/S e tamanho) que cobrem integralmente
+    o intervalo [start_idx, end_idx) para preservá-las após a formatação SQL.
+    """
+    rich_text = getattr(ctk_textbox, "_rich_text", None)
+    if rich_text is None:
+        return []
+    preserved: List[str] = []
+    try:
+        tb = ctk_textbox._textbox
+        for tag in tb.tag_names():
+            if tag in ("rt_bold", "rt_italic", "rt_underline", "rt_overstrike") or tag.startswith("rt_size::"):
+                if rich_text._range_fully_has_tag(tag, start_idx, end_idx):
+                    preserved.append(tag)
+    except Exception:
+        pass
+    return preserved
+
+
 def format_and_highlight_sql(ctk_textbox: ctk.CTkTextbox, format_keywords: bool = True) -> bool:
     """
-    Formata (padroniza palavras-chave em maiúsculo e estrutura cláusulas) e aplica
-    coloração SQL ao trecho selecionado ou a todo o texto caso não haja seleção.
-    Registra a ação no histórico unificado para permitir Ctrl+Z (Desfazer).
+    Formata (identação profissional estilo Oracle SQL via análise léxica/sintática) e aplica
+    coloração SQL ao trecho selecionado ou somente aos blocos SQL da anotação (sem alterar
+    textos comuns, formatações ricas, listas ou imagens fora do SQL).
+    Aplica fonte monoespaçada ('Consolas') nos trechos SQL para alinhamento visual persistente
+    e registra a ação no histórico unificado para permitir Ctrl+Z (Desfazer).
     """
     text_widget = ctk_textbox._textbox
+    rich_text = getattr(ctk_textbox, "_rich_text", None)
     sel_ranges = text_widget.tag_ranges("sel")
 
     if sel_ranges:
@@ -643,9 +729,76 @@ def format_and_highlight_sql(ctk_textbox: ctk.CTkTextbox, format_keywords: bool 
         raw = text_widget.get(start_idx, end_idx)
         if not raw.strip():
             return False
-        if format_keywords:
+
+        # Modo somente leitura: apenas destaca o trecho selecionado sem alterar o conteúdo
+        if not format_keywords:
+            highlight_sql_range(text_widget, start_idx, end_idx)
+            return True
+
+        # Se a seleção englobar imagens inline, formata por blocos de linha pulando as imagens
+        win_lines = _collect_window_line_numbers(text_widget, start_idx, end_idx)
+        if win_lines:
+            start_ln = int(start_idx.split(".")[0])
+            end_ln = int(end_idx.split(".")[0])
+            sub_lines = [text_widget.get(f"{ln}.0", f"{ln}.end") for ln in range(start_ln, end_ln + 1)]
+            rel_skip = {ln - start_ln + 1 for ln in win_lines}
+            rel_blocks = find_sql_line_blocks(sub_lines, skip_line_numbers=rel_skip)
+            if not rel_blocks:
+                return False
             commit_history_before_action(ctk_textbox)
-        formatted = format_sql_string(raw) if format_keywords else raw
+            try:
+                text_widget.edit_separator()
+            except Exception:
+                pass
+            for rel_s, rel_e, block_text in reversed(rel_blocks):
+                abs_s = start_ln + rel_s - 1
+                abs_e = start_ln + rel_e - 1
+                s_i = f"{abs_s}.0"
+                e_i = f"{abs_e}.end"
+                preserved = _collect_full_span_rich_tags(ctk_textbox, s_i, e_i)
+                base_ind = _infer_sql_base_indent(block_text)
+                formatted = format_sql_statement(block_text, base_indent=base_ind)
+                if formatted != block_text:
+                    text_widget.delete(s_i, e_i)
+                    text_widget.insert(s_i, formatted)
+                new_e_ln = abs_s + formatted.count("\n")
+                new_e_i = f"{new_e_ln}.end"
+                highlight_sql_range(text_widget, s_i, new_e_i)
+                _apply_sql_monospace_range(ctk_textbox, s_i, new_e_i, preserved_tags=preserved)
+            try:
+                text_widget.edit_separator()
+            except Exception:
+                pass
+            if rich_text is not None:
+                try:
+                    rich_text.list_controller.apply_visual_indents()
+                    rich_text.sync_toolbar_state()
+                except Exception:
+                    pass
+            record_history_after_action(ctk_textbox)
+            try:
+                text_widget.focus_set()
+            except Exception:
+                pass
+            return True
+
+        commit_history_before_action(ctk_textbox)
+        preserved = _collect_full_span_rich_tags(ctk_textbox, start_idx, end_idx)
+
+        # Preserva eventuais quebras de linha nas extremidades da seleção (ex.: seleção de linha inteira)
+        lead_nl_count = 0
+        while lead_nl_count < len(raw) and raw[lead_nl_count] == "\n":
+            lead_nl_count += 1
+        trail_nl_count = 0
+        while trail_nl_count < len(raw) - lead_nl_count and raw[len(raw) - 1 - trail_nl_count] == "\n":
+            trail_nl_count += 1
+        core_raw = raw[lead_nl_count : len(raw) - trail_nl_count if trail_nl_count else len(raw)]
+
+        start_col = int(start_idx.split(".")[1])
+        base_ind = _infer_sql_base_indent(core_raw) if (start_col == 0 or lead_nl_count > 0) else 0
+        core_formatted = format_sql_statement(core_raw, base_indent=base_ind)
+        formatted = ("\n" * lead_nl_count) + core_formatted + ("\n" * trail_nl_count)
+
         if formatted != raw:
             try:
                 text_widget.edit_separator()
@@ -659,40 +812,86 @@ def format_and_highlight_sql(ctk_textbox: ctk.CTkTextbox, format_keywords: bool 
                 pass
             end_idx = text_widget.index(f"{start_idx} + {len(formatted)} chars")
             text_widget.tag_add("sel", start_idx, end_idx)
-        highlight_sql_range(text_widget, start_idx, end_idx)
-        if format_keywords:
-            record_history_after_action(ctk_textbox)
+
+        sql_s_idx = text_widget.index(f"{start_idx} + {lead_nl_count} chars") if lead_nl_count else start_idx
+        sql_e_idx = text_widget.index(f"{end_idx} - {trail_nl_count} chars") if trail_nl_count else end_idx
+        highlight_sql_range(text_widget, sql_s_idx, sql_e_idx)
+        _apply_sql_monospace_range(ctk_textbox, sql_s_idx, sql_e_idx, preserved_tags=preserved)
+
+        if rich_text is not None:
             try:
-                text_widget.focus_set()
+                rich_text.list_controller.apply_visual_indents()
+                rich_text.sync_toolbar_state()
             except Exception:
                 pass
+        record_history_after_action(ctk_textbox)
+        try:
+            text_widget.focus_set()
+        except Exception:
+            pass
         return True
-    else:
-        raw = text_widget.get("1.0", "end-1c")
-        if not raw.strip():
-            return False
-        if format_keywords:
-            commit_history_before_action(ctk_textbox)
-        formatted = format_sql_string(raw) if format_keywords else raw
-        if formatted != raw:
-            try:
-                text_widget.edit_separator()
-            except Exception:
-                pass
-            text_widget.delete("1.0", "end")
-            text_widget.insert("1.0", formatted)
-            try:
-                text_widget.edit_separator()
-            except Exception:
-                pass
-        highlight_sql_range(text_widget, "1.0", "end-1c")
-        if format_keywords:
-            record_history_after_action(ctk_textbox)
-            try:
-                text_widget.focus_set()
-            except Exception:
-                pass
+
+    # Sem seleção: analisa toda a anotação e formata SOMENTE os blocos SQL reais
+    raw_full = text_widget.get("1.0", "end-1c")
+    if not raw_full.strip():
+        return False
+
+    total_lines = int(text_widget.index("end-1c").split(".")[0])
+    lines = [text_widget.get(f"{ln}.0", f"{ln}.end") for ln in range(1, total_lines + 1)]
+    skip_lines = _collect_window_line_numbers(text_widget, "1.0", "end-1c")
+    blocks = find_sql_line_blocks(lines, skip_line_numbers=skip_lines)
+
+    if not format_keywords:
+        # Modo somente leitura: destaca blocos SQL (ou o texto todo como fallback visual)
+        if blocks:
+            for start_ln, end_ln, _block_text in blocks:
+                highlight_sql_range(text_widget, f"{start_ln}.0", f"{end_ln}.end")
+        else:
+            highlight_sql_range(text_widget, "1.0", "end-1c")
         return True
+
+    if not blocks:
+        return False
+
+    commit_history_before_action(ctk_textbox)
+    try:
+        text_widget.edit_separator()
+    except Exception:
+        pass
+
+    # Substitui de trás para frente preservando índices, formatação rica, listas e imagens fora do SQL
+    for start_ln, end_ln, block_text in reversed(blocks):
+        s_idx = f"{start_ln}.0"
+        e_idx = f"{end_ln}.end"
+        preserved = _collect_full_span_rich_tags(ctk_textbox, s_idx, e_idx)
+        base_ind = _infer_sql_base_indent(block_text)
+        formatted = format_sql_statement(block_text, base_indent=base_ind)
+        if formatted != block_text:
+            text_widget.delete(s_idx, e_idx)
+            text_widget.insert(s_idx, formatted)
+        new_end_ln = start_ln + formatted.count("\n")
+        new_e_idx = f"{new_end_ln}.end"
+        highlight_sql_range(text_widget, s_idx, new_e_idx)
+        _apply_sql_monospace_range(ctk_textbox, s_idx, new_e_idx, preserved_tags=preserved)
+
+    try:
+        text_widget.edit_separator()
+    except Exception:
+        pass
+
+    if rich_text is not None:
+        try:
+            rich_text.list_controller.apply_visual_indents()
+            rich_text.sync_toolbar_state()
+        except Exception:
+            pass
+
+    record_history_after_action(ctk_textbox)
+    try:
+        text_widget.focus_set()
+    except Exception:
+        pass
+    return True
 
 
 def perform_undo(
@@ -841,10 +1040,12 @@ def auto_highlight_range(
         if has_xml and not has_sql:
             _collect_xml_batches(segment, mapper, batches)
             _apply_tag_batches(text_widget, batches)
+            _ensure_rich_text_tag_priority(text_widget)
             return "XML"
         elif has_sql and not has_xml:
             _collect_sql_batches(segment, mapper, batches)
             _apply_tag_batches(text_widget, batches)
+            _ensure_rich_text_tag_priority(text_widget)
             return "SQL"
         else:
             # Passagem única combinada: coleta XML primeiro e exclui seus intervalos do SQL
@@ -852,6 +1053,7 @@ def auto_highlight_range(
             xml_index = _IntervalIndex(xml_spans)
             _collect_sql_batches(segment, mapper, batches, exclude_index=xml_index)
             _apply_tag_batches(text_widget, batches)
+            _ensure_rich_text_tag_priority(text_widget)
             return "XML+SQL"
     except Exception:
         return None

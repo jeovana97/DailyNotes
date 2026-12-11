@@ -24,6 +24,17 @@ else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     RESOURCE_DIR = BASE_DIR
 
+
+def is_dev_mode() -> bool:
+    """
+    Retorna True somente quando executado via interpretador Python (ex: `python main.py`),
+    retornando sempre False no executável compilado de produção (PyInstaller / `sys.frozen`).
+    """
+    return not bool(getattr(sys, "frozen", False))
+
+
+DEV_ENV_LABEL = "Base de Testes"
+
 # Diretório de ícones e recursos visuais
 ASSETS_DIR = os.path.join(RESOURCE_DIR, "assets")
 ICON_ICO_PATH = os.path.join(ASSETS_DIR, "icon.ico")

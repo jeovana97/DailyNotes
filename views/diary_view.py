@@ -34,6 +34,7 @@ from utils.editor_history import (
     record_history_after_action,
 )
 from utils.editor_shortcuts import EditorAssistController
+from utils.theme_manager import apply_theme_to_textbox, get_note_font_defaults
 from services.spellcheck_service import WindowsSpellCheckService, SpellingError
 from utils.syntax_highlighter import (
     ALL_SYNTAX_TAGS,
@@ -595,6 +596,52 @@ class DiaryView(ctk.CTkFrame):
             font_overstrike=True,
         )
 
+        self.responsive_format_bar.add_separator(key="sep_list", width=10)
+
+        self.btn_list_numbered = self.responsive_format_bar.add_button(
+            key="list_numbered",
+            symbol_text="1.",
+            full_label="1. Lista Numerada Multinível",
+            command=lambda: self.rich_text.toggle_numbered_list() if hasattr(self, "rich_text") else None,
+            width=34,
+            height=28,
+            font_size=12,
+            font_weight="bold",
+        )
+
+        self.btn_list_bullet = self.responsive_format_bar.add_button(
+            key="list_bullet",
+            symbol_text="•",
+            full_label="• Lista com Marcadores",
+            command=lambda: self.rich_text.toggle_bullet_list() if hasattr(self, "rich_text") else None,
+            width=32,
+            height=28,
+            font_size=15,
+            font_weight="bold",
+        )
+
+        self.btn_list_outdent = self.responsive_format_bar.add_button(
+            key="list_outdent",
+            symbol_text="⇤",
+            full_label="⇤ Diminuir Nível da Lista (Shift+Tab)",
+            command=lambda: self.rich_text.outdent_list() if hasattr(self, "rich_text") else None,
+            width=32,
+            height=28,
+            font_size=13,
+            font_weight="bold",
+        )
+
+        self.btn_list_indent = self.responsive_format_bar.add_button(
+            key="list_indent",
+            symbol_text="⇥",
+            full_label="⇥ Aumentar Nível da Lista (Tab)",
+            command=lambda: self.rich_text.indent_list() if hasattr(self, "rich_text") else None,
+            width=32,
+            height=28,
+            font_size=13,
+            font_weight="bold",
+        )
+
         self.responsive_format_bar.add_separator(key="sep_rich", width=10)
 
         self.btn_uppercase = self.responsive_format_bar.add_button(
@@ -630,7 +677,7 @@ class DiaryView(ctk.CTkFrame):
         self.btn_format_sql = self.responsive_format_bar.add_button(
             key="sql",
             symbol_text="SQL",
-            full_label="🗄️ Formatar e Colorir SQL",
+            full_label="🗄️ Formatar e Identar SQL",
             command=self._on_format_sql_clicked,
             width=42,
             height=28,
@@ -707,6 +754,10 @@ class DiaryView(ctk.CTkFrame):
             btn_italic=self.btn_italic,
             btn_underline=self.btn_underline,
             btn_overstrike=self.btn_overstrike,
+            btn_list_numbered=self.btn_list_numbered,
+            btn_list_bullet=self.btn_list_bullet,
+            btn_list_indent=self.btn_list_indent,
+            btn_list_outdent=self.btn_list_outdent,
         )
 
         # Atalhos inteligentes: F5 (data e hora atual) e Ctrl+Space (autocompletar / corrigir ortografia)
@@ -1430,7 +1481,7 @@ class DiaryView(ctk.CTkFrame):
             command=self._on_format_xml_clicked,
         )
         menu.add_command(
-            label="🗄️ Formatar / Colorir como SQL",
+            label="🗄️ Formatar e Identar SQL",
             command=self._on_format_sql_clicked,
         )
         menu.add_command(
@@ -1523,9 +1574,14 @@ class DiaryView(ctk.CTkFrame):
         self._on_text_modified()
 
     def _on_format_sql_clicked(self):
-        """Formata e aplica cores de sintaxe SQL ao texto selecionado (ou a toda a nota)."""
+        """Formata, indenta e aplica cores de sintaxe SQL ao trecho selecionado (ou aos blocos SQL da nota)."""
         if not format_and_highlight_sql(self.txt_content, format_keywords=True):
-            show_message(self, "Formatar SQL", "Não há texto na anotação para formatar como SQL.", kind="info")
+            show_message(
+                self,
+                "Formatar SQL",
+                "Nenhum comando SQL encontrado na anotação. Selecione o trecho SQL ou escreva uma consulta (ex.: SELECT ... FROM ...) para formatar.",
+                kind="info",
+            )
             return
         self._on_text_modified()
 
@@ -1548,7 +1604,11 @@ class DiaryView(ctk.CTkFrame):
             self.image_manager.insert_images_via_dialog(self)
 
     def refresh_theme(self):
-        """Reaplica o tema Claro/Escuro nos cards inline de imagem."""
+        """Reaplica o tema, cores e fonte padrão das anotações no editor e cards de imagem."""
+        if hasattr(self, "txt_content"):
+            apply_theme_to_textbox(self.txt_content)
+        if hasattr(self, "rich_text"):
+            self.rich_text.apply_default_note_font(*get_note_font_defaults())
         if hasattr(self, "image_manager"):
             self.image_manager.apply_theme()
 
@@ -1618,6 +1678,9 @@ class DiaryView(ctk.CTkFrame):
             f"{s_line}.0",
             f"{end_line}.end",
         )
+        if hasattr(self, "rich_text") and len(clipboard_text) <= 50_000:
+            self.rich_text.on_after_paste(renumber=True)
+            pasted_end = text_widget.index("insert")
         record_history_after_action(self.txt_content)
 
         # Garante que o cursor permaneça no final da cópia e visível na tela (sem reflow síncrono pesado)

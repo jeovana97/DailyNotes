@@ -946,10 +946,11 @@ class EditorImageManager:
         return align_map
 
     def _has_rich_formatting_in_range(self, start_idx: str, end_idx: str) -> bool:
-        """Verifica rapidamente se o intervalo [start_idx, end_idx) contém tags de formatação rica ou alinhamento."""
+        """Verifica rapidamente se o intervalo [start_idx, end_idx) contém tags de formatação rica, lista ou alinhamento."""
         try:
             candidate_tags = [
-                t for t in self.tb.tag_names() if _is_rich_format_tag(t)
+                t for t in self.tb.tag_names()
+                if _is_rich_format_tag(t) or t.startswith("rt_list_lvl::")
             ]
             align_map = self._get_tag_align_map()
             candidate_tags.extend(t for t in align_map if t not in candidate_tags)
@@ -1374,13 +1375,18 @@ class EditorImageManager:
         except Exception:
             pass
 
-        if has_rich_tags:
-            rich_text = getattr(self.ctk_textbox, "_rich_text", None)
-            if rich_text is not None:
-                try:
-                    rich_text._recompute_composite_fonts(paste_start, paste_end)
-                except Exception:
-                    pass
+        rich_text = getattr(self.ctk_textbox, "_rich_text", None)
+        if has_rich_tags and rich_text is not None:
+            try:
+                rich_text._recompute_composite_fonts(paste_start, paste_end)
+            except Exception:
+                pass
+        if rich_text is not None and hasattr(rich_text, "on_after_paste"):
+            try:
+                rich_text.on_after_paste(renumber=True)
+                paste_end = self.tb.index("insert")
+            except Exception:
+                pass
 
         try:
             auto_highlight_range(self.ctk_textbox, f"{start_line}.0", f"{end_line}.end")
@@ -1494,6 +1500,13 @@ class EditorImageManager:
 
         if rich is not None and rich.get("only_image") and rich.get("segments"):
             return self.paste_rich_segments(rich["segments"])
+
+        # Fallback: se o app de origem gravou CF_HTML com imagens mas tk.clipboard_get() retornou vazio
+        if has_windows_clipboard_format(FORMAT_HTML):
+            cf_html_raw = read_windows_clipboard_format(FORMAT_HTML)
+            ext_segments = extract_segments_from_cf_html(cf_html_raw) if cf_html_raw else None
+            if ext_segments:
+                return self.paste_rich_segments(ext_segments)
 
         return False
 

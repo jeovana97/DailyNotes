@@ -194,6 +194,64 @@ class TestUIIntegration(unittest.TestCase):
 
         app.destroy()
 
+    def test_dev_mode_badge_visible_only_when_not_frozen(self):
+        """
+        Garante que o rótulo 'Base de Testes' aparece abaixo de 'Diário de Anotações'
+        (e na tela de login/título) apenas quando executado via Python (python main.py),
+        e nunca no executável compilado de produção (sys.frozen = True).
+        """
+        import sys
+        from unittest.mock import patch
+        import config
+
+        # 1. Execução via código-fonte (python main.py -> sys.frozen ausente/False)
+        self.assertTrue(config.is_dev_mode())
+        app_dev = MainWindow(db_path=self.db_path)
+        try:
+            app_dev.withdraw()
+            app_dev.update()
+
+            self.assertIn("Base de Testes", app_dev.title())
+            self.assertIsNotNone(app_dev.login_view.lbl_dev_badge)
+            self.assertIn("Base de Testes", app_dev.login_view.lbl_dev_badge.cget("text"))
+
+            app_dev._on_login_success(self.admin)
+            app_dev.update()
+
+            self.assertIsNotNone(app_dev.lbl_dev_badge)
+            self.assertIn("Base de Testes", app_dev.lbl_dev_badge.cget("text"))
+            self.assertEqual(app_dev.brand_text_frame.winfo_manager(), "pack")
+
+            # Recolher e expandir o menu lateral mantém o comportamento sem erros
+            app_dev._toggle_sidebar()
+            app_dev.update()
+            self.assertEqual(app_dev.brand_text_frame.winfo_manager(), "")
+
+            app_dev._toggle_sidebar()
+            app_dev.update()
+            self.assertEqual(app_dev.brand_text_frame.winfo_manager(), "pack")
+        finally:
+            app_dev.destroy()
+
+        # 2. Execução em produção (executável congelado pelo PyInstaller -> sys.frozen = True)
+        with patch.object(sys, "frozen", True, create=True):
+            self.assertFalse(config.is_dev_mode())
+            app_prod = MainWindow(db_path=self.db_path)
+            try:
+                app_prod.withdraw()
+                app_prod.update()
+
+                self.assertEqual(app_prod.title(), config.APP_NAME)
+                self.assertNotIn("Base de Testes", app_prod.title())
+                self.assertIsNone(app_prod.login_view.lbl_dev_badge)
+
+                app_prod._on_login_success(self.admin)
+                app_prod.update()
+
+                self.assertIsNone(app_prod.lbl_dev_badge)
+            finally:
+                app_prod.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -431,7 +431,7 @@ class TestRichTextControllerAndUndoRedo(unittest.TestCase):
         reset_undo_stack(self.textbox)
 
         self.assertTrue(format_and_highlight_sql(self.textbox, format_keywords=True))
-        self.assertEqual(tb.get("1.0", "end-1c"), "SELECT id FROM clientes;")
+        self.assertEqual(tb.get("1.0", "end-1c"), "SELECT id\n  FROM clientes;")
         self.assertTrue(self._has_any_syntax_tag())
 
         # Limpar cores -> depois Ctrl+Z deve restaurar as cores
@@ -450,7 +450,7 @@ class TestRichTextControllerAndUndoRedo(unittest.TestCase):
 
         # Ctrl+Y refaz SQL
         self.assertTrue(perform_redo(self.textbox))
-        self.assertEqual(tb.get("1.0", "end-1c"), "SELECT id FROM clientes;")
+        self.assertEqual(tb.get("1.0", "end-1c"), "SELECT id\n  FROM clientes;")
         self.assertTrue(self._has_any_syntax_tag())
 
         # 2. XML: indenta + colore, e também apenas colorir XML já indentado

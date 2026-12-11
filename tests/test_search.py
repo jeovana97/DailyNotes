@@ -357,6 +357,172 @@ class TestSearchService(unittest.TestCase):
             except Exception:
                 pass
 
+    def test_search_view_long_note_title_keeps_open_button_visible_and_responsive(self):
+        """
+        Garante que nomes de arquivo e caminhos de pasta muito extensos (com ou sem espaços)
+        nunca desalinharão, sobreporão ou ocultarão o botão 'Abrir Nota (Leitura)',
+        mantendo alinhamento e quebra de linha responsiva ao redimensionar a janela.
+        """
+        import customtkinter as ctk
+        from services.backup_service import BackupService
+        from services.note_service import NoteService
+        from views.components.dialogs import FolderNoteReaderDialog
+        from views.search_view import SearchView
+
+        note_svc = NoteService(db_path=self.db_path)
+        backup_svc = BackupService(db_path=self.db_path)
+
+        f_root = note_svc.create_folder(self.user1.id, "ZANK")
+        f_year = note_svc.create_folder(self.user1.id, "2026", parent_id=f_root.id)
+        f_sub = note_svc.create_folder(
+            self.user1.id,
+            "10 - OUT - DEPARTAMENTO FINANCEIRO CONCILIACAO BANCARIA",
+            parent_id=f_year.id,
+        )
+
+        long_spaced_title = (
+            "36617 - DURACOLOR - CESFLUXO NOVA IMPORTAÇÃO OFX COM EXTRATO GRAVADO, "
+            "CONCILIAÇÃO ASSISTIDA E HISTÓRICO DETALHADO DE MOVIMENTAÇÕES BANCÁRIAS"
+        )
+        long_unbroken_title = "RELATORIO_OFX_CONSOLIDADO_" * 6 + "HOMOLOGACAO"
+        short_title = "Nota OFX Curta"
+
+        long_note = note_svc.save_note(
+            user_id=self.user1.id,
+            title=long_spaced_title,
+            content="Importar extrato bancário OFX com layout de duas grades e totais de batimento.",
+            folder_id=f_sub.id,
+        )
+        note_svc.save_note(
+            user_id=self.user1.id,
+            title=long_unbroken_title,
+            content="Validação automática de arquivo OFX sem espaços no título da anotação.",
+            folder_id=f_sub.id,
+        )
+        note_svc.save_note(
+            user_id=self.user1.id,
+            title=short_title,
+            content="Resumo curto sobre importação OFX.",
+            folder_id=f_root.id,
+        )
+        self.diary_service.save_entry(
+            self.user1.id,
+            "2026-10-15",
+            "Registro do diário mencionando importação OFX no cliente.",
+        )
+
+        root = ctk.CTk()
+        root.geometry("860x680+-3000+-3000")
+        try:
+            root.attributes("-alpha", 0.0)
+        except Exception:
+            pass
+        try:
+            view = SearchView(
+                root,
+                current_user=self.user1,
+                search_service=self.search_service,
+                auth_service=self.auth_service,
+                backup_service=backup_svc,
+                on_open_diary_date=lambda *_a: None,
+                diary_service=self.diary_service,
+                on_open_folder_note=lambda *_a: None,
+                note_service=note_svc,
+            )
+            view.pack(fill="both", expand=True)
+            root.update()
+
+            view.entry_query.insert(0, "OFX")
+            view.combo_scope.set("Diário e Pastas")
+            view.execute_search()
+            root.update()
+            view._update_cards_wraplength(force=True)
+            root.update()
+
+            self.assertEqual(len(view.results), 4)
+            self.assertEqual(len(view._result_cards), 4)
+
+            def _assert_cards_geometry():
+                right_edges = []
+                long_card = None
+                for card in view._result_cards:
+                    btn = card._btn_open
+                    header = card._header_row
+                    left = card._left_col
+                    lbl_title = card._lbl_title
+                    lbl_snippet = card._lbl_snippet
+
+                    # Botão deve exibir sua largura integral (nunca cortado nem oculto)
+                    self.assertGreaterEqual(btn.winfo_width(), btn.winfo_reqwidth())
+                    self.assertGreater(btn.winfo_width(), 100)
+                    self.assertGreaterEqual(btn.winfo_x(), 0)
+
+                    # Botão 100% dentro dos limites do cabeçalho do card
+                    header_w = header.winfo_width()
+                    self.assertGreater(header_w, 300)
+                    btn_right = btn.winfo_x() + btn.winfo_width()
+                    self.assertLessEqual(btn_right, header_w + 2)
+
+                    # Coluna esquerda nunca sobrepõe o botão
+                    self.assertLessEqual(left.winfo_x() + left.winfo_width(), btn.winfo_x())
+
+                    # Título e trecho possuem wraplength positivo configurado
+                    self.assertGreater(int(lbl_title.cget("wraplength")), 100)
+                    self.assertGreater(int(lbl_snippet.cget("wraplength")), 150)
+
+                    right_edges.append(btn_right)
+                    if long_spaced_title in lbl_title.cget("text"):
+                        long_card = card
+
+                # Todos os botões ficam alinhados na mesma borda direita
+                self.assertLessEqual(max(right_edges) - min(right_edges), 4)
+                self.assertIsNotNone(long_card)
+                return long_card
+
+            # 1) Janela compacta (860px)
+            long_card_narrow = _assert_cards_geometry()
+            wrap_title_narrow = int(long_card_narrow._lbl_title.cget("wraplength"))
+            wrap_snippet_narrow = int(long_card_narrow._lbl_snippet.cget("wraplength"))
+            # Título extenso deve quebrar em múltiplas linhas em janela compacta
+            self.assertGreater(long_card_narrow._lbl_title.winfo_height(), 32)
+
+            # 2) Redimensionamento para janela ampla (1400px) — testa reflow automático via <Configure>
+            root.geometry("1400x780+-3000+-3000")
+            root.update()
+            # Aguarda o debounce de 35ms do <Configure> disparar sozinho
+            import time as _time
+            _time.sleep(0.08)
+            root.update()
+
+            long_card_wide = _assert_cards_geometry()
+            wrap_title_wide = int(long_card_wide._lbl_title.cget("wraplength"))
+            wrap_snippet_wide = int(long_card_wide._lbl_snippet.cget("wraplength"))
+
+            self.assertGreater(wrap_title_wide, wrap_title_narrow + 300)
+            self.assertGreater(wrap_snippet_wide, wrap_snippet_narrow + 300)
+
+            # 3) Redimensionamento de volta para janela estreita (820px)
+            root.geometry("820x640+-3000+-3000")
+            root.update()
+            _time.sleep(0.08)
+            root.update()
+
+            long_card_compact = _assert_cards_geometry()
+            wrap_title_compact = int(long_card_compact._lbl_title.cget("wraplength"))
+            self.assertLess(wrap_title_compact, wrap_title_wide - 300)
+
+            # 4) Botão 'Abrir Nota (Leitura)' do card com nome extenso continua 100% funcional
+            long_card_compact._btn_open.invoke()
+            root.update()
+            self.assertIsInstance(view._reader_dialog, FolderNoteReaderDialog)
+            self.assertEqual(view._reader_dialog.note_id, long_note.id)
+            self.assertFalse(view._reader_dialog.is_editing)
+        finally:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
 
 if __name__ == "__main__":
     unittest.main()

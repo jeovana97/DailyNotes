@@ -7,6 +7,43 @@ e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/p
 
 ---
 
+## [1.12.0] - 2026-12-18
+### Added
+- **Calendário unificado com Notas, Agendamentos e Tarefas (`services/calendar_service.py`, `views/components/calendar_widget.py`, `views/components/calendar_dialogs.py`, `views/history_view.py`):**
+  - Centralizada no calendário a exibição simultânea de **Notas do Diário**, **Agendamentos** e **Tarefas** conforme suas datas, com diferenciação visual clara por tipo (cores, ícones e chips), filtros rápidos (*Todos*, *Notas*, *Agendamentos*, *Tarefas*), legenda adaptável e modal dedicado (`DayEventsDialog`) para dias com múltiplos registros sem comprometer o layout.
+  - Abertura direta a partir de qualquer item do calendário: clique em **Nota** abre a anotação, clique em **Tarefa** abre a tela de detalhes com histórico e andamento (`TaskDetailDialog`) e clique em **Agendamento** abre os detalhes do agendamento (`ScheduleDetailDialog`), atualizando o calendário automaticamente ao criar, editar, concluir ou excluir registros.
+- **Opção "Ignorar na Pesquisa" por pasta e subpasta (`database/schema.py`, `database/migrations.py`, `models/note.py`, `services/note_service.py`, `services/search_service.py`, `views/notes_view.py`):**
+  - Adicionada coluna `ignore_in_search` em `note_folders` (identificada estritamente por ID de pasta, evitando conflitos entre pastas homônimas e preservada automaticamente em backups e restaurações).
+  - Adicionada opção **"Ignorar na Pesquisa"** no menu de contexto (botão direito / `⋯`) de cada pasta com identificação visual (`🚫`) na árvore e barra de contexto, além do modal `IgnoreSearchScopeDialog` quando a pasta possui subpastas (permitindo aplicar somente à pasta selecionada ou recursivamente a todas as subpastas, respeitando configurações independentes por nível).
+  - Bloqueio automático de notas pertencentes a pastas ignoradas em todas as consultas da Pesquisa Avançada, mantendo acesso, visualização e edição completamente livres em **Notas & Pastas**.
+- **Persistência individual do estado recolhido/expandido do menu lateral (`database/schema.py`, `database/migrations.py`, `services/settings_service.py`, `views/main_window.py`):**
+  - Adicionada coluna `MENU_RECOLHIDO` na tabela `CONFIGURACOES`, salvando automaticamente o estado da barra lateral por usuário e aplicando a preferência já na inicialização/login sem piscar no estado expandido.
+
+### Changed
+- **Otimização completa de desempenho e preservação de estado na navegação entre menus (`views/main_window.py`, `database/connection.py`, `services/backup_service.py`, `utils/theme_manager.py`, `views/history_view.py`, `views/schedules_view.py`, `views/settings_view.py`, `views/notes_view.py`, `views/diary_view.py`, `views/import_view.py`, `views/search_view.py`, `views/users_view.py`):**
+  - Implementado cache unificado de telas (`_view_cache`) para todos os 8 menus, preservando integralmente o estado das telas (textos em edição não salvos, filtros e resultados de pesquisa) ao alternar entre funcionalidades e reduzindo a reabertura dos menus em ~99,6% (de ~20–30 s para ~85 ms no conjunto dos 8 menus) e a 1ª abertura em ~85%.
+  - Adicionada verificação ultraleve de mutações via `get_data_fingerprint()` (< 1 ms) e cache de inicialização WAL em `database/connection.py`, sincronizando automaticamente telas em cache quando há alterações externas no banco sem reconstruir widgets nem fazer consultas redundantes.
+  - Adicionado carregamento sob demanda (*lazy loading*) das 6 categorias em `SettingsView`, células e cards leves (`tk.Frame`/`tk.Button`/`tk.Label`) no Calendário, Tarefas e árvore de Pastas/Notas, além de renderização progressiva cancelável para evitar travamentos de interface.
+- **Identidade visual e nomenclatura atualizadas:**
+  - Aplicativo renomeado para **Anotações Inteligente** em `version.py`, `config.py`, `build_exe.py`, `installer_wizard.py`, `views/main_window.py`, `views/login_view.py`, `views/diary_view.py`, `views/components/update_dialog.py`, `services/schedule_service.py`, `services/task_reminder_service.py`, `utils/notification_utils.py` e `README.md`.
+  - Item de menu lateral **"📥 Importar TXT"** renomeado para **"📥 Importar"** (`views/main_window.py`).
+
+### Removed
+- **Removido o alternador redundante "Modo Claro / Modo Escuro" do rodapé da barra lateral (`views/main_window.py`):**
+  - O controle visual foi centralizado exclusivamente na tela **Configurações → Personalização**, mantendo integralmente intactas todas as persistências de tema e cores no SQLite.
+
+### Fixed
+- **Integração completa e imediata do Calendário com todos os 11 temas e cores personalizadas (`utils/theme_manager.py`, `views/components/calendar_widget.py`, `views/components/calendar_dialogs.py`, `views/history_view.py`, `views/components/dialogs.py`, `views/components/task_dialogs.py`):**
+  - Eliminadas cores fixas no calendário e adicionada paleta dinâmica com cálculo de contraste (`build_calendar_palette`) e atualização instantânea de fundo, cabeçalho, dias, eventos, bordas, destaque do dia atual/selecionado, hover e janelas de detalhes ao trocar de tema sem reiniciar o aplicativo.
+  - Corrigida anotação de tipo de `_chip_tokens` (`Tuple[str, str, str, str, str]`) em `utils/theme_manager.py`.
+- **Alinhamento e ordenação fixa dos ícones na barra lateral (`views/main_window.py`, `views/settings_view.py`):**
+  - Removido o caractere `U+FE0F` de `"⌨"` (Atalhos) e `"⚙"` (Configurações) para eliminar o espaço invisível que deslocava o ícone do teclado para a esquerda no Windows/Tkinter.
+  - Garantidos alinhamento centralizado uniforme (44 px) e ordem fixa determinística dos botões da navegação e do rodapé (`Versão` → `Atalhos` → `Novidades` → `Verificar Atualização`), inclusive durante e após verificações de atualização com o menu recolhido (`_refresh_update_button_visual`) e alterações de fontes globais.
+- **Erro de evento `<Button-1>` ao clicar nos cards de tarefas (`views/schedules_view.py`):**
+  - Corrigida assinatura do callback de clique nos cards para aceitar argumento opcional de evento (`_e=None`), eliminando `TypeError` em cliques e disparos programáticos.
+
+---
+
 ## [1.11.0] - 2026-12-11
 ### Added
 - **Nova tela unificada de "Configurações" e Personalização completa do aplicativo:**

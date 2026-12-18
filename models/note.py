@@ -9,6 +9,7 @@ class NoteFolder:
     parent_id: Optional[int]
     name: str
     name_normalized: str = ""
+    ignore_in_search: bool = False
     created_at: str = ""
     updated_at: str = ""
 
@@ -16,12 +17,14 @@ class NoteFolder:
     def from_row(cls, row) -> "NoteFolder":
         """Instancia um NoteFolder a partir de um sqlite3.Row."""
         keys = row.keys()
+        raw_ignore = row["ignore_in_search"] if "ignore_in_search" in keys else 0
         return cls(
             id=row["id"],
             user_id=row["user_id"],
             parent_id=row["parent_id"],
             name=row["name"],
             name_normalized=row["name_normalized"] if "name_normalized" in keys else "",
+            ignore_in_search=bool(int(raw_ignore or 0)),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

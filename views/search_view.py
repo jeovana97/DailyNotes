@@ -5,6 +5,7 @@ from typing import Optional, Callable, List, Dict, Any, Tuple
 import customtkinter as ctk
 
 import config
+from database.connection import get_data_fingerprint
 from models.user import User
 from services.diary_service import DiaryService
 from services.note_service import NoteService
@@ -71,8 +72,34 @@ class SearchView(ctk.CTkFrame):
         self._responsive_labels: List[Tuple[tk.Label, int, int]] = []
         self._last_viewport_width: int = 0
         self._resize_job_id: Optional[str] = None
+        self._last_users_fingerprint = None
 
         self._build_ui()
+        if getattr(self, "combo_user_filter", None) is not None:
+            self._last_users_fingerprint = get_data_fingerprint(
+                self.auth_service.db_path, self.current_user.id, ("users",)
+            )
+
+    def pause_background_tasks(self):
+        """Cancela lotes pendentes de renderização/resize ao ocultar a tela em cache."""
+        self._cancel_pending_render()
+        self._cancel_pending_resize()
+
+    def on_view_activated(self, **_kwargs):
+        """Preserva os filtros e resultados da pesquisa; só atualiza o combo de usuários se necessário."""
+        if getattr(self, "combo_user_filter", None) is not None:
+            fp = get_data_fingerprint(self.auth_service.db_path, self.current_user.id, ("users",))
+            if fp != self._last_users_fingerprint:
+                self._last_users_fingerprint = fp
+                prev_choice = self.combo_user_filter.get()
+                all_users = self.auth_service.list_users(self.current_user)
+                self.users_map = {f"{u.full_name} ({u.username})": u.id for u in all_users}
+                values = ["Todos os usuários"] + list(self.users_map.keys())
+                self.combo_user_filter.configure(values=values)
+                if prev_choice in values:
+                    self.combo_user_filter.set(prev_choice)
+                else:
+                    self.combo_user_filter.set("Todos os usuários")
 
     @staticmethod
     def _resolve_color(color_val, is_dark: bool) -> str:

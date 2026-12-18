@@ -324,6 +324,76 @@ class NoteService:
             new_parent_id=new_parent_id,
         )
 
+    def set_folder_ignore_in_search(
+        self,
+        user_id: int,
+        folder_id: int,
+        ignore: bool,
+        include_subfolders: bool = False,
+    ) -> Tuple[NoteFolder, List[int]]:
+        """
+        Define se as notas desta pasta devem ser ignoradas na Pesquisa Avançada.
+        - Identifica a pasta estritamente pelo seu ID (evita conflitos entre pastas com nomes iguais).
+        - Se `include_subfolders=True`, aplica o mesmo estado também a todas as subpastas descendentes
+          em uma única transação atômica.
+        - Se `include_subfolders=False`, altera exclusivamente a pasta informada, preservando
+          a configuração individual já definida em cada subpasta.
+        Retorna `(pasta_atualizada, lista_de_ids_afetados)`.
+        """
+        flag_val = 1 if bool(ignore) else 0
+        now = get_current_timestamp()
+
+        with get_db(self.db_path) as conn:
+            cursor = conn.cursor()
+            # Garante retrocompatibilidade caso o banco ainda não tenha passado por init_db()
+            cols = {
+                row["name"]
+                for row in cursor.execute("PRAGMA table_info(note_folders)").fetchall()
+            }
+            if "ignore_in_search" not in cols:
+                cursor.execute(
+                    "ALTER TABLE note_folders ADD COLUMN ignore_in_search INTEGER NOT NULL DEFAULT 0"
+                )
+
+            cursor.execute(
+                "SELECT * FROM note_folders WHERE user_id = ?",
+                (user_id,),
+            )
+            all_folders = [NoteFolder.from_row(r) for r in cursor.fetchall()]
+            by_id: Dict[int, NoteFolder] = {
+                f.id: f for f in all_folders if f.id is not None
+            }
+            if folder_id not in by_id:
+                raise ValueError("Pasta não encontrada.")
+
+            target_ids: List[int] = [folder_id]
+            if include_subfolders:
+                descendants = self._collect_descendant_ids(all_folders, folder_id)
+                target_ids.extend(sorted(descendants))
+
+            placeholders = ",".join("?" for _ in target_ids)
+            cursor.execute(
+                f"""
+                UPDATE note_folders
+                SET ignore_in_search = ?, updated_at = ?
+                WHERE user_id = ? AND id IN ({placeholders})
+                """,
+                (flag_val, now, user_id, *target_ids),
+            )
+
+        updated = self.get_folder(user_id, folder_id)
+        if not updated:
+            raise RuntimeError("Falha ao atualizar configuração da pasta.")
+        return updated, target_ids
+
+    def get_ignored_folder_ids(self, user_id: int) -> Set[int]:
+        """Retorna o conjunto de IDs das pastas marcadas como 'Ignorar na Pesquisa'."""
+        return {
+            f.id
+            for f in self.list_folders(user_id)
+            if f.id is not None and f.ignore_in_search
+        }
+
     def delete_folder(self, user_id: int, folder_id: int) -> bool:
         """
         Exclui uma pasta e, em cascata (ON DELETE CASCADE), todas as suas subpastas e notas,

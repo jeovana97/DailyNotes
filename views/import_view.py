@@ -5,6 +5,7 @@ from typing import Optional, Callable, List, Dict, Any, Tuple
 import customtkinter as ctk
 
 import config
+from database.connection import get_data_fingerprint
 from models.user import User
 from services.import_service import ImportService, ConflictResolution, SUPPORTED_NOTE_EXTENSIONS
 from services.note_service import NoteService
@@ -50,10 +51,28 @@ class ImportView(ctk.CTkFrame):
         self._folder_label_to_id: Dict[str, Optional[int]] = {}
         self._folder_id_to_label: Dict[Optional[int], str] = {}
         self._selected_target_folder_id: Optional[int] = None
+        self._last_data_fingerprint = None
 
         self._build_ui()
         self._refresh_target_folder_options()
         self._refresh_last_imported_info()
+        self._last_data_fingerprint = self._compute_data_fingerprint()
+
+    def _compute_data_fingerprint(self):
+        return get_data_fingerprint(
+            self.note_service.db_path,
+            self.current_user.id,
+            ("note_folders", "import_history"),
+        )
+
+    def on_view_activated(self, **_kwargs):
+        """Atualiza lista de pastas e último importado apenas se houve alteração no banco."""
+        fp = self._compute_data_fingerprint()
+        if fp == self._last_data_fingerprint:
+            return
+        self._refresh_target_folder_options(selected_folder_id=self._selected_target_folder_id)
+        self._refresh_last_imported_info()
+        self._last_data_fingerprint = fp
 
     def _build_ui(self):
         # 1. Cabeçalho

@@ -802,7 +802,7 @@ class BackupService:
             test_conn.close()
 
             if "users" not in tables or "diaries" not in tables:
-                return False, "O arquivo selecionado não é um backup válido do Diário de Anotações (tabelas ausentes)."
+                return False, "O arquivo selecionado não é um backup válido do Anotações Inteligente (tabelas ausentes)."
         except Exception as e:
             return False, f"Arquivo corrompido ou formato SQLite inválido: {str(e)}"
 
@@ -873,6 +873,9 @@ class BackupService:
                 target_conn.close()
                 backup_conn.close()
 
+            from database.connection import reset_connection_cache
+            reset_connection_cache(self.db_path)
+
             from database.migrations import init_db
             init_db(self.db_path)
 
@@ -919,7 +922,7 @@ class BackupService:
 
             header = (
                 f"====================================================\n"
-                f"DIÁRIO DE ANOTAÇÕES - {data_formatada}\n"
+                f"ANOTAÇÕES INTELIGENTE - {data_formatada}\n"
                 f"Autor: {autor}\n"
                 f"Última alteração: {entry.updated_at}\n"
                 f"====================================================\n\n"

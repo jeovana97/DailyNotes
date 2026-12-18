@@ -226,6 +226,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 ("ESTILO_FONTE_ANOTACAO", "TEXT NOT NULL DEFAULT 'normal'"),
                 ("TAMANHO_FONTE_MENU", "INTEGER NOT NULL DEFAULT 13"),
                 ("FOTO_PERFIL", "TEXT NOT NULL DEFAULT ''"),
+                ("MENU_RECOLHIDO", "INTEGER NOT NULL DEFAULT 0"),
                 ("DATA_ALTERACAO", "TEXT NOT NULL DEFAULT ''"),
             ]
             for col_name, col_def in cfg_migrations:
@@ -261,6 +262,14 @@ def init_db(db_path: Optional[str] = None) -> None:
             if "formatting_json" not in diary_cols:
                 conn.execute(
                     "ALTER TABLE diaries ADD COLUMN formatting_json TEXT NOT NULL DEFAULT ''"
+                )
+
+            # Migração incremental: garante coluna ignore_in_search em note_folders
+            cursor = conn.execute("PRAGMA table_info(note_folders)")
+            folder_cols = {row["name"] for row in cursor.fetchall()}
+            if "ignore_in_search" not in folder_cols:
+                conn.execute(
+                    "ALTER TABLE note_folders ADD COLUMN ignore_in_search INTEGER NOT NULL DEFAULT 0"
                 )
 
             cursor = conn.execute("PRAGMA table_info(notes)")

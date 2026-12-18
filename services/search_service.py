@@ -18,6 +18,20 @@ class SearchService:
     def __init__(self, db_path: Optional[str] = None):
         self.db_path = db_path
         self._fts_tables_cache: Optional[Dict[str, bool]] = None
+        self._has_ignore_col_cache: Optional[bool] = None
+
+    def _has_folder_ignore_column(self, conn: sqlite3.Connection) -> bool:
+        """Verifica (com cache) se `note_folders.ignore_in_search` existe neste banco."""
+        if self._has_ignore_col_cache is None:
+            try:
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(note_folders)").fetchall()
+                }
+                self._has_ignore_col_cache = "ignore_in_search" in cols
+            except Exception:
+                self._has_ignore_col_cache = False
+        return bool(self._has_ignore_col_cache)
 
     def _has_fts_table(self, conn: sqlite3.Connection, table_name: str) -> bool:
         """Verifica (com cache em memória) se a tabela FTS5 trigram está disponível no banco."""
@@ -240,6 +254,12 @@ class SearchService:
         base_conditions = ["(n.title_normalized != '' OR n.content_normalized != '')"]
         base_params: List[Any] = []
 
+        # Bloqueio automático de pastas marcadas como "Ignorar na Pesquisa" (identificadas por ID)
+        # Notas sem pasta (folder_id IS NULL) ou em subpastas não marcadas permanecem pesquisáveis.
+        use_ignore_filter = self._has_folder_ignore_column(conn)
+        if use_ignore_filter:
+            base_conditions.append("COALESCE(nf.ignore_in_search, 0) = 0")
+
         if not requester.can_view_other_diaries:
             base_conditions.append("n.user_id = ?")
             base_params.append(requester.id)
@@ -277,6 +297,7 @@ class SearchService:
                 params.extend([norm_query, norm_query])
 
             where_clause = " AND ".join(conditions)
+            folder_join = "LEFT JOIN note_folders nf ON nf.id = n.folder_id" if use_ignore_filter else ""
             sql = f"""
                 SELECT
                     n.id,
@@ -291,6 +312,7 @@ class SearchService:
                     u.username
                 FROM notes n
                 JOIN users u ON n.user_id = u.id
+                {folder_join}
                 WHERE {where_clause}
                 ORDER BY n.updated_at {order_direction}, n.id {order_direction}
                 LIMIT ?

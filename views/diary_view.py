@@ -5,6 +5,7 @@ from typing import Optional, Callable, List
 import customtkinter as ctk
 
 import config
+from database.connection import get_data_fingerprint
 from models.user import User
 from models.diary import DiaryEntry
 from services.diary_service import DiaryService
@@ -104,6 +105,8 @@ class DiaryView(ctk.CTkFrame):
         self._spellcheck_gen = 0
         self._spell_tag_mode: Optional[str] = None
         self.spellcheck_enabled = tk.BooleanVar(value=self.spell_service.is_available)
+        self._last_data_fingerprint = None
+        self._last_loaded_key = None
 
         self._build_ui()
         self._load_entry_for_current_date()
@@ -884,8 +887,48 @@ class DiaryView(ctk.CTkFrame):
             tb.see("end-1c")
             self.after(40, self._scroll_to_end_on_load)
 
+        self._last_loaded_key = (self.target_user.id, self.current_date_iso)
+        self._last_data_fingerprint = get_data_fingerprint(
+            self.diary_service.db_path, self.target_user.id, ("diaries",)
+        )
+
+    def pause_background_tasks(self):
+        """Pausa timers pendentes ao ocultar o Diário em cache (preserva alterações não salvas)."""
+        self._spellcheck_gen += 1
+        for attr in ("spellcheck_timer_id", "_counts_timer_id", "autosave_timer_id"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+
     def reload_on_reopen(self):
-        """Recarrega a nota atual ao reexibir o Diário em cache, garantindo cursor no final."""
+        """
+        Reativa o Diário em cache preservando estado e texto não salvo.
+        Só recarrega do SQLite se não houver alterações pendentes E se o banco
+        tiver sido modificado externamente (ex.: edição pela Pesquisa ou Calendário).
+        Quando já está salvo e inalterado, mantém o conteúdo em memória (0 queries/rebuild)
+        e posiciona o cursor no final para facilitar continuar escrevendo.
+        """
+        if self.has_unsaved_changes:
+            return
+        curr_key = (self.target_user.id, self.current_date_iso)
+        curr_fp = get_data_fingerprint(
+            self.diary_service.db_path, self.target_user.id, ("diaries",)
+        )
+        if curr_key == self._last_loaded_key and curr_fp == self._last_data_fingerprint:
+            find_active = hasattr(self, "find_bar") and self.find_bar.is_open and bool(self.find_bar.matches)
+            if not find_active:
+                try:
+                    tb = self.txt_content._textbox
+                    if tb.get("1.0", "end-1c"):
+                        tb.mark_set("insert", "end-1c")
+                        tb.see("end-1c")
+                except Exception:
+                    pass
+            return
         self._load_entry_for_current_date()
 
     def _scroll_to_end_on_load(self):
@@ -1048,6 +1091,10 @@ class DiaryView(ctk.CTkFrame):
                 self.image_manager.on_document_saved()
             self.has_unsaved_changes = False
             self._update_status_indicator(saved=True, timestamp=saved_entry.updated_at)
+            self._last_loaded_key = (self.target_user.id, self.current_date_iso)
+            self._last_data_fingerprint = get_data_fingerprint(
+                self.diary_service.db_path, self.target_user.id, ("diaries",)
+            )
 
             if not silent:
                 # Feedback sutil de sucesso
@@ -1727,7 +1774,7 @@ class DiaryView(ctk.CTkFrame):
             import tempfile
             import subprocess
             temp_file = os.path.join(tempfile.gettempdir(), f"diario_{self.current_date_iso}.txt")
-            header = f"DIÁRIO DE ANOTAÇÕES - {date_br}\nAutor: {author}\n" + ("=" * 50) + "\n\n"
+            header = f"ANOTAÇÕES INTELIGENTE - {date_br}\nAutor: {author}\n" + ("=" * 50) + "\n\n"
             with open(temp_file, "w", encoding="utf-8") as f:
                 f.write(header + content)
 

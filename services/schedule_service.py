@@ -7,6 +7,7 @@ import datetime
 import logging
 from typing import Optional, List, Tuple, Dict, Any
 
+import config
 from database.connection import get_connection
 from models.schedule import Schedule
 from utils.date_utils import get_current_timestamp, get_today_iso, parse_date_input
@@ -434,7 +435,7 @@ class ScheduleService:
                 sched = Schedule.from_row(row)
 
                 # Monta a mensagem para a notificação do Windows
-                notif_title = f"⏰ Lembrete DailyNotes: {sched.title}"
+                notif_title = f"⏰ Lembrete - {config.APP_NAME}: {sched.title}"
                 preview_text = sched.content[:150].replace("\n", " ") if sched.content else ""
                 notif_msg = f"Horário: {sched.schedule_time} ({sched.date_br})\n{preview_text}".strip()
 

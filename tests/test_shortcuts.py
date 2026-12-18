@@ -158,13 +158,51 @@ class TestSystemShortcuts(unittest.TestCase):
             idx_whats_new = footer_children.index(app.btn_whats_new)
             self.assertEqual(idx_shortcuts + 1, idx_whats_new)
 
-            # Suporte ao modo recolhido/expandido do menu lateral
+            # Suporte ao modo recolhido/expandido do menu lateral + alinhamento e ordem fixa
             app._toggle_sidebar()
             app.update()
-            self.assertEqual(app.btn_shortcuts.cget("text"), "⌨️")
+            self.assertEqual(app.btn_shortcuts.cget("text"), "⌨")
+            self.assertEqual(app.btn_whats_new.cget("text"), "✨")
+            self.assertEqual(app.btn_check_updates.cget("text"), "🔄")
+
+            # Ordem fixa do rodapé deve ser preservada após recolher
+            footer_slaves = list(app.sidebar_footer.pack_slaves())
+            self.assertEqual(
+                footer_slaves,
+                [app.lbl_ver, app.btn_shortcuts, app.btn_whats_new, app.btn_check_updates],
+            )
+
+            # Simula verificação de atualização no modo recolhido: não pode alargar nem desordenar
+            app._checking_updates = True
+            app._refresh_update_button_visual()
+            app.update()
+            self.assertEqual(app.btn_check_updates.cget("text"), "⏳")
+            self.assertEqual(app.btn_check_updates.cget("width"), 44)
+            app._checking_updates = False
+            app._refresh_update_button_visual()
+            app.update()
+            self.assertEqual(app.btn_check_updates.cget("text"), "🔄")
+            self.assertEqual(app.btn_check_updates.cget("width"), 44)
+
+            # Verifica alinhamento geométrico horizontal uniforme dos 3 botões do rodapé (recolhido)
+            centers = [
+                w.winfo_rootx() + w.winfo_width() / 2.0
+                for w in (app.btn_shortcuts, app.btn_whats_new, app.btn_check_updates)
+            ]
+            self.assertLessEqual(max(centers) - min(centers), 1.5)
+            label_centers = [
+                w._text_label.winfo_rootx() + w._text_label.winfo_width() / 2.0
+                for w in (app.btn_shortcuts, app.btn_whats_new, app.btn_check_updates)
+            ]
+            self.assertLessEqual(max(label_centers) - min(label_centers), 1.5)
+
             app._toggle_sidebar()
             app.update()
             self.assertIn("Atalhos", app.btn_shortcuts.cget("text"))
+            self.assertEqual(
+                list(app.sidebar_footer.pack_slaves()),
+                [app.lbl_ver, app.btn_shortcuts, app.btn_whats_new, app.btn_check_updates],
+            )
 
             # 2. Edita texto no Diário do Dia e abre a janela de Atalhos sem interferir na edição
             app.navigate_to("diary")

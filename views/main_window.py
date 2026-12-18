@@ -487,7 +487,7 @@ class SwitchUserDialog(ctk.CTkToplevel):
 
 class MainWindow(ctk.CTk):
     """
-    Janela principal da aplicação desktop Diário de Anotações Inteligente.
+    Janela principal da aplicação desktop Anotações Inteligente.
     Gerencia a navegação entre telas, autenticação, tema e proteção contra perda de dados.
     """
 
@@ -554,13 +554,16 @@ class MainWindow(ctk.CTk):
 
         self.current_user: Optional[User] = None
         self.active_view = None
-        self._current_view_name: str = "diary"
-        self._cached_diary_view: Optional[DiaryView] = None
+        self._current_view_name: str = ""
+        self._view_cache: dict = {}
         self._user_avatar_expanded_img: Optional[ctk.CTkImage] = None
         self._user_avatar_collapsed_img: Optional[ctk.CTkImage] = None
         self.nav_buttons = {}
         self._nav_items_meta = {}
-        self.sidebar_collapsed: bool = False
+        self._nav_items_order = []
+        self.sidebar_collapsed: bool = bool(
+            getattr(last_saved_cfg, "menu_recolhido", False)
+        )
         self._sidebar_tooltips = []
         self._auto_backup_timer_id = None
         self._reminder_timer_id = None
@@ -570,6 +573,7 @@ class MainWindow(ctk.CTk):
         self._pending_toast_open: bool = False
         self._pending_schedule_open_id: Optional[int] = None
         self._update_checked = False
+        self._checking_updates = False
 
         # Intercepta evento de fechar janela
         self.protocol("WM_DELETE_WINDOW", self._on_close_window)
@@ -681,15 +685,60 @@ class MainWindow(ctk.CTk):
         except Exception:
             pass
 
-    def _clear_cached_diary_view(self):
-        """Descarta a instância em cache do Diário (usado em logout, troca de usuário, tema ou restore)."""
-        if self._cached_diary_view is not None:
+    @property
+    def _cached_diary_view(self) -> Optional[DiaryView]:
+        """Compatibilidade retroativa com referências ao cache do Diário."""
+        return self._view_cache.get("diary")
+
+    @_cached_diary_view.setter
+    def _cached_diary_view(self, value: Optional[DiaryView]):
+        if value is None:
+            self._view_cache.pop("diary", None)
+        else:
+            self._view_cache["diary"] = value
+
+    def _clear_cached_views(self):
+        """Descarta todas as instâncias de telas em cache (logout, troca de usuário, tema ou restore)."""
+        for view in list(self._view_cache.values()):
             try:
-                if self._cached_diary_view.winfo_exists():
-                    self._cached_diary_view.destroy()
+                if view is not None and view.winfo_exists():
+                    if hasattr(view, "pause_background_tasks"):
+                        view.pause_background_tasks()
+                    view.destroy()
             except Exception:
                 pass
-            self._cached_diary_view = None
+        self._view_cache.clear()
+
+    def _clear_cached_diary_view(self):
+        """Descarta a instância em cache do Diário (alias retrocompatível)."""
+        view = self._view_cache.pop("diary", None)
+        if view is not None:
+            try:
+                if view.winfo_exists():
+                    view.destroy()
+            except Exception:
+                pass
+
+    def _confirm_discard_all_cached_views(self) -> bool:
+        """Verifica alterações não salvas na tela ativa e em todas as telas mantidas em cache."""
+        checked = set()
+        candidates = []
+        if self.active_view is not None:
+            candidates.append(self.active_view)
+        candidates.extend(self._view_cache.values())
+        for view in candidates:
+            if view is None or id(view) in checked:
+                continue
+            checked.add(id(view))
+            try:
+                if not view.winfo_exists():
+                    continue
+            except Exception:
+                continue
+            if hasattr(view, "confirm_discard_if_unsaved"):
+                if not view.confirm_discard_if_unsaved():
+                    return False
+        return True
 
     def _show_login_screen(self):
         """Exibe a tela de login ou configuração inicial."""
@@ -701,7 +750,8 @@ class MainWindow(ctk.CTk):
             self._cpf_prompt_job = None
         self.current_user = None
         self.active_view = None
-        self._clear_cached_diary_view()
+        self._current_view_name = ""
+        self._clear_cached_views()
 
         # Limpa todos os widgets
         for widget in self.winfo_children():
@@ -726,6 +776,9 @@ class MainWindow(ctk.CTk):
         self.visual_settings = apply_visual_settings_globally(
             user_cfg.to_dict(), apply_ctk_mode=True
         )
+        # Restaura a preferência individual do menu lateral ANTES de construir o layout
+        # (evita que o menu apareça expandido antes de carregar a preferência)
+        self.sidebar_collapsed = bool(user_cfg.menu_recolhido)
         self.configure(fg_color=config.COLORS["bg_dark"])
         self._build_main_layout()
         # Verifica se há solicitação pendente para abrir uma tarefa/agendamento via notificação
@@ -760,7 +813,8 @@ class MainWindow(ctk.CTk):
     def _build_main_layout(self):
         """Monta a barra lateral de navegação e o container de conteúdo principal."""
         self.active_view = None
-        self._clear_cached_diary_view()
+        self._current_view_name = ""
+        self._clear_cached_views()
         for widget in self.winfo_children():
             widget.destroy()
 
@@ -782,6 +836,7 @@ class MainWindow(ctk.CTk):
         )
         self.sidebar.grid(row=0, column=0, sticky="nsew")
         self.sidebar.grid_propagate(False)
+        self.sidebar.pack_propagate(False)
 
         # Cabeçalho da Marca + Botão de Recolher/Expandir Menu Lateral
         self.brand_frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
@@ -817,7 +872,7 @@ class MainWindow(ctk.CTk):
 
         self.lbl_app = ctk.CTkLabel(
             self.brand_text_frame,
-            text="Diário de\nAnotações",
+            text="Anotações\nInteligente",
             font=ctk.CTkFont(size=15, weight="bold"),
             text_color=config.COLORS["text_dark"],
             justify="left",
@@ -1020,8 +1075,8 @@ class MainWindow(ctk.CTk):
             ("schedules", "⏰", "⏰ Agendamentos"),
             ("search", "🔍", "🔍 Pesquisa Avançada"),
             ("history", "📅", "📅 Histórico & Calendário"),
-            ("import", "📥", "📥 Importar TXT"),
-            ("settings", "⚙️", "⚙️ Configurações"),
+            ("import", "📥", "📥 Importar"),
+            ("settings", "⚙", "⚙ Configurações"),
         ]
 
         if self.current_user.is_admin:
@@ -1029,6 +1084,7 @@ class MainWindow(ctk.CTk):
 
         self.nav_buttons.clear()
         self._nav_items_meta.clear()
+        self._nav_items_order = []
         for key, icon, label in nav_items:
             btn = ctk.CTkButton(
                 self.nav_menu_frame,
@@ -1045,25 +1101,12 @@ class MainWindow(ctk.CTk):
             btn.pack(fill="x", pady=3)
             self.nav_buttons[key] = btn
             self._nav_items_meta[key] = (icon, label)
+            self._nav_items_order.append(key)
             self._sidebar_tooltips.append(WidgetTooltip(btn, label))
 
-        # Rodapé da Barra Lateral: Alternador de Tema e Versão
+        # Rodapé da Barra Lateral: Versão, Atalhos, Novidades e Atualização
         self.sidebar_footer = ctk.CTkFrame(self.sidebar_scroll, fg_color="transparent")
         self.sidebar_footer.pack(fill="x", padx=6, pady=(14, 10))
-
-        is_light_theme = (resolve_appearance_mode(self.visual_settings) == "light")
-        self.switch_theme = ctk.CTkSwitch(
-            self.sidebar_footer,
-            text="Modo Claro" if is_light_theme else "Modo Escuro",
-            font=ctk.CTkFont(size=12),
-            text_color=config.COLORS["text_dark"],
-            command=self._toggle_theme,
-        )
-        if is_light_theme:
-            self.switch_theme.deselect()
-        else:
-            self.switch_theme.select()
-        self.switch_theme.pack(anchor="w", pady=(0, 6))
 
         self.lbl_ver = ctk.CTkLabel(
             self.sidebar_footer,
@@ -1075,8 +1118,8 @@ class MainWindow(ctk.CTk):
 
         self.btn_shortcuts = ctk.CTkButton(
             self.sidebar_footer,
-            text="⌨️ Atalhos",
-            height=26,
+            text="⌨ Atalhos",
+            height=28,
             corner_radius=6,
             font=ctk.CTkFont(size=11, weight="bold"),
             fg_color="transparent",
@@ -1090,7 +1133,7 @@ class MainWindow(ctk.CTk):
         self.btn_whats_new = ctk.CTkButton(
             self.sidebar_footer,
             text="✨ Novidades",
-            height=26,
+            height=28,
             corner_radius=6,
             font=ctk.CTkFont(size=11, weight="bold"),
             fg_color="transparent",
@@ -1104,7 +1147,7 @@ class MainWindow(ctk.CTk):
         self.btn_check_updates = ctk.CTkButton(
             self.sidebar_footer,
             text="🔄 Verificar Atualização",
-            height=26,
+            height=28,
             corner_radius=6,
             font=ctk.CTkFont(size=11),
             fg_color="transparent",
@@ -1113,17 +1156,16 @@ class MainWindow(ctk.CTk):
             anchor="w",
             command=lambda: self._check_updates_manually(),
         )
-        self.btn_check_updates.pack(fill="x")
+        self.btn_check_updates.pack(fill="x", pady=(0, 2))
         self._sidebar_tooltips.extend([
-            WidgetTooltip(self.switch_theme, "Alternar Tema Claro / Escuro"),
             WidgetTooltip(self.btn_shortcuts, "Ver Atalhos de Teclado do Sistema"),
             WidgetTooltip(self.btn_whats_new, "Ver Novidades e Histórico de Versões"),
             WidgetTooltip(self.btn_check_updates, "Verificar Atualização"),
         ])
 
-        # Aplica modo recolhido/expandido atual e fontes globais na barra lateral
-        self._apply_sidebar_mode()
+        # Aplica fontes globais primeiro e depois fixa alinhamento/ordem do modo recolhido ou expandido
         apply_global_fonts_to_tree(self.sidebar, self.visual_settings)
+        self._apply_sidebar_mode()
 
         # 2. Container de Conteúdo Principal
         self.content_frame = ctk.CTkFrame(
@@ -1178,9 +1220,16 @@ class MainWindow(ctk.CTk):
             pass
 
     def _toggle_sidebar(self):
-        """Alterna o menu lateral entre modo completo (240px) e apenas ícones (76px)."""
+        """Alterna o menu lateral entre modo completo (240px) e apenas ícones (76px) e persiste a preferência."""
         self.sidebar_collapsed = not self.sidebar_collapsed
         self._apply_sidebar_mode()
+        if self.current_user:
+            self.settings_service.save_sidebar_collapsed(
+                self.current_user.id,
+                self.sidebar_collapsed,
+                fallback_theme_preference=getattr(self.current_user, "theme_preference", None),
+            )
+            self.visual_settings["menu_recolhido"] = self.sidebar_collapsed
 
     def _apply_sidebar_mode(self):
         """Atualiza os widgets do menu lateral conforme o estado recolhido/expandido."""
@@ -1225,19 +1274,19 @@ class MainWindow(ctk.CTk):
             self.user_identity_frame.pack(fill="x", padx=2, pady=(4, 2))
 
             if is_admin_missing_cpf:
-                self.btn_register_cpf.configure(text="🪪", width=44)
-                self.btn_register_cpf.pack(padx=4, pady=(4, 2))
+                self.btn_register_cpf.configure(text="🪪", width=44, anchor="center")
+                self.btn_register_cpf.pack(anchor="center", padx=4, pady=(4, 2))
 
             self.btn_pass.pack_forget()
             self.btn_logout.pack_forget()
-            self.btn_pass.configure(text="🔑", width=44)
-            self.btn_logout.configure(text="🚪", width=44)
-            self.btn_pass.pack(pady=(4, 2))
-            self.btn_logout.pack(pady=(0, 2))
+            self.btn_pass.configure(text="🔑", width=44, anchor="center")
+            self.btn_logout.configure(text="🚪", width=44, anchor="center")
+            self.btn_pass.pack(anchor="center", pady=(4, 2))
+            self.btn_logout.pack(anchor="center", pady=(0, 2))
             self.user_actions.pack(fill="x", padx=4, pady=(4, 4))
 
-            self.btn_switch_user.configure(text="🔄", width=44)
-            self.btn_switch_user.pack(padx=4, pady=(0, 6))
+            self.btn_switch_user.configure(text="🔄", width=44, anchor="center")
+            self.btn_switch_user.pack(anchor="center", padx=4, pady=(0, 6))
         else:
             self.user_identity_frame.pack_forget()
             self.lbl_user_avatar.pack_forget()
@@ -1258,57 +1307,112 @@ class MainWindow(ctk.CTk):
                 self.btn_register_cpf.configure(
                     text="🪪 Cadastrar CPF" if is_admin_missing_cpf else "🪪 Informar CPF (opcional)",
                     width=180,
+                    anchor="center",
                 )
                 self.btn_register_cpf.pack(fill="x", padx=10, pady=(0, 6))
 
             self.btn_pass.pack_forget()
             self.btn_logout.pack_forget()
-            self.btn_pass.configure(text="🔑 Senha", width=80)
-            self.btn_logout.configure(text="🚪 Sair", width=80)
+            self.btn_pass.configure(text="🔑 Senha", width=80, anchor="center")
+            self.btn_logout.configure(text="🚪 Sair", width=80, anchor="center")
             self.btn_pass.pack(side="left", fill="x", expand=True, padx=(0, 4))
             self.btn_logout.pack(side="right", fill="x", expand=True, padx=(4, 0))
             self.user_actions.pack(fill="x", padx=10, pady=(0, 6))
 
-            self.btn_switch_user.configure(text="🔄 Trocar Usuário", width=180)
+            self.btn_switch_user.configure(text="🔄 Trocar Usuário", width=180, anchor="center")
             self.btn_switch_user.pack(fill="x", padx=10, pady=(0, 10))
 
-        # Botões do menu de navegação
-        for key, btn in self.nav_buttons.items():
+        # Botões do menu de navegação (reempacotados sempre na ordem fixa definida)
+        ordered_keys = [k for k in self._nav_items_order if k in self.nav_buttons] or list(self.nav_buttons.keys())
+        for key in ordered_keys:
+            self.nav_buttons[key].pack_forget()
+
+        nav_icon_font = ctk.CTkFont(family="Segoe UI", size=16, weight="normal")
+        nav_menu_font = get_menu_font()
+        for key in ordered_keys:
+            btn = self.nav_buttons[key]
             icon, label = self._nav_items_meta.get(key, ("•", key))
             if collapsed:
-                btn.configure(text=icon, width=44, anchor="center", font=ctk.CTkFont(size=16))
-                btn.pack_configure(fill="none", anchor="center", pady=3)
+                btn.configure(text=icon, width=44, height=42, anchor="center", font=nav_icon_font)
+                btn.pack(fill="none", anchor="center", pady=3)
             else:
-                btn.configure(text=label, width=180, anchor="w", font=get_menu_font())
-                btn.pack_configure(fill="x", anchor="w", pady=3)
+                btn.configure(text=label, width=180, height=42, anchor="w", font=nav_menu_font)
+                btn.pack(fill="x", anchor="w", pady=3)
 
-        # Rodapé
-        is_light = not bool(self.switch_theme.get())
+        # Rodapé (sempre reempacotado em ordem fixa: Versão -> Atalhos -> Novidades -> Atualização)
+        for footer_w in (self.lbl_ver, self.btn_shortcuts, self.btn_whats_new, self.btn_check_updates):
+            footer_w.pack_forget()
+
         if collapsed:
-            self.switch_theme.configure(text="", width=44)
-            self.switch_theme.pack_configure(anchor="center")
-            self.lbl_ver.configure(text=f"v{config.APP_VERSION}")
-            self.lbl_ver.pack_configure(anchor="center")
-            self.btn_shortcuts.configure(text="⌨️", width=44, anchor="center")
-            self.btn_shortcuts.pack_configure(fill="none", anchor="center")
-            self.btn_whats_new.configure(text="✨", width=44, anchor="center")
-            self.btn_whats_new.pack_configure(fill="none", anchor="center")
-            self.btn_check_updates.configure(text="🔄", width=44, anchor="center")
-            self.btn_check_updates.pack_configure(fill="none", anchor="center")
+            footer_icon_font = ctk.CTkFont(family="Segoe UI", size=15, weight="normal")
+            self.lbl_ver.configure(text=f"v{config.APP_VERSION}", anchor="center")
+            self.lbl_ver.pack(anchor="center", pady=(0, 6))
+
+            self.btn_shortcuts.configure(
+                text="⌨", width=44, height=34, corner_radius=8, anchor="center", font=footer_icon_font
+            )
+            self.btn_shortcuts.pack(fill="none", anchor="center", pady=2)
+
+            self.btn_whats_new.configure(
+                text="✨", width=44, height=34, corner_radius=8, anchor="center", font=footer_icon_font
+            )
+            self.btn_whats_new.pack(fill="none", anchor="center", pady=2)
+
+            self.btn_check_updates.configure(
+                width=44, height=34, corner_radius=8, anchor="center", font=footer_icon_font
+            )
+            self._refresh_update_button_visual()
+            self.btn_check_updates.pack(fill="none", anchor="center", pady=2)
         else:
-            self.switch_theme.configure(text="Modo Claro" if is_light else "Modo Escuro", width=140)
-            self.switch_theme.pack_configure(anchor="w")
-            self.lbl_ver.configure(text=f"v{config.APP_VERSION} • Windows")
-            self.lbl_ver.pack_configure(anchor="w")
-            self.btn_shortcuts.configure(text="⌨️ Atalhos", width=180, anchor="w")
-            self.btn_shortcuts.pack_configure(fill="x", anchor="w")
-            self.btn_whats_new.configure(text="✨ Novidades", width=180, anchor="w")
-            self.btn_whats_new.pack_configure(fill="x", anchor="w")
-            self.btn_check_updates.configure(text="🔄 Verificar Atualização", width=180, anchor="w")
-            self.btn_check_updates.pack_configure(fill="x", anchor="w")
+            footer_bold_font = get_ui_font(size_delta=-2, weight="bold")
+            footer_norm_font = get_ui_font(size_delta=-2, weight="normal")
+            self.lbl_ver.configure(text=f"v{config.APP_VERSION} • Windows", anchor="w")
+            self.lbl_ver.pack(fill="x", anchor="w", pady=(0, 4))
+
+            self.btn_shortcuts.configure(
+                text="⌨ Atalhos", width=180, height=28, corner_radius=6, anchor="w", font=footer_bold_font
+            )
+            self.btn_shortcuts.pack(fill="x", anchor="w", pady=(0, 2))
+
+            self.btn_whats_new.configure(
+                text="✨ Novidades", width=180, height=28, corner_radius=6, anchor="w", font=footer_bold_font
+            )
+            self.btn_whats_new.pack(fill="x", anchor="w", pady=(0, 2))
+
+            self.btn_check_updates.configure(
+                width=180, height=28, corner_radius=6, anchor="w", font=footer_norm_font
+            )
+            self._refresh_update_button_visual()
+            self.btn_check_updates.pack(fill="x", anchor="w", pady=(0, 2))
 
         self.update_idletasks()
         self.after(20, self._update_sidebar_scrollbar)
+
+    def _refresh_update_button_visual(self):
+        """Mantém texto, largura e alinhamento do botão de atualização consistentes com o modo da sidebar."""
+        if not hasattr(self, "btn_check_updates"):
+            return
+        try:
+            if not self.btn_check_updates.winfo_exists():
+                return
+            if self.sidebar_collapsed:
+                txt = "⏳" if self._checking_updates else "🔄"
+                self.btn_check_updates.configure(
+                    text=txt,
+                    width=44,
+                    anchor="center",
+                    state="disabled" if self._checking_updates else "normal",
+                )
+            else:
+                txt = "🔄 Verificando..." if self._checking_updates else "🔄 Verificar Atualização"
+                self.btn_check_updates.configure(
+                    text=txt,
+                    width=180,
+                    anchor="w",
+                    state="disabled" if self._checking_updates else "normal",
+                )
+        except Exception:
+            pass
 
     def _open_shortcuts_dialog(self):
         """Abre a janela informativa centralizada com todos os atalhos de teclado do sistema."""
@@ -1335,8 +1439,9 @@ class MainWindow(ctk.CTk):
         if persisted and self.current_user:
             self.current_user.theme_preference = resolve_appearance_mode(self.visual_settings)
 
-        # Preserva o estado da tela de Configurações caso ela seja a tela ativa
+        # Preserva o estado da tela de Configurações ou Calendário caso seja a tela ativa
         settings_state = None
+        history_state = None
         if isinstance(self.active_view, SettingsView):
             settings_state = {
                 "section": self.active_view.active_section,
@@ -1347,18 +1452,26 @@ class MainWindow(ctk.CTk):
             # Evita disparar confirmação de descarte durante a reconstrução controlada
             self.active_view._preview_applied_to_window = False
             self.active_view._saved_snapshot = dict(self.active_view.draft_settings)
+        elif isinstance(self.active_view, HistoryView):
+            history_state = {
+                "initial_date": self.active_view.selected_date_iso,
+                "event_filter": getattr(self.active_view, "event_filter", "all"),
+                "showing_single_day": getattr(self.active_view, "_showing_single_day", False),
+            }
 
         target_view = self._current_view_name or "diary"
         self._build_main_layout()
 
         if settings_state is not None:
             self.navigate_to("settings", **settings_state)
+        elif history_state is not None:
+            self.navigate_to("history", **history_state)
         else:
             self.navigate_to(target_view)
 
     def _on_backup_data_restored(self):
         """Recarrega as configurações visuais e o Diário após restaurar um backup SQLite."""
-        self._clear_cached_diary_view()
+        self._clear_cached_views()
         if self.current_user:
             restored_cfg = self.settings_service.get_settings(
                 self.current_user.id,
@@ -1367,71 +1480,9 @@ class MainWindow(ctk.CTk):
             self.visual_settings = apply_visual_settings_globally(
                 restored_cfg.to_dict(), apply_ctk_mode=True
             )
+            self.sidebar_collapsed = bool(restored_cfg.menu_recolhido)
             self._build_main_layout()
         self.navigate_to("diary")
-
-    def _toggle_theme(self):
-        if self.switch_theme.get():
-            new_theme = "dark"
-            if not self.sidebar_collapsed:
-                self.switch_theme.configure(text="Modo Escuro")
-        else:
-            new_theme = "light"
-            if not self.sidebar_collapsed:
-                self.switch_theme.configure(text="Modo Claro")
-
-        if self.current_user:
-            self.current_user.theme_preference = new_theme
-            saved = self.settings_service.sync_quick_theme_switch(self.current_user.id, new_theme)
-            if saved is not None:
-                self.visual_settings = apply_visual_settings_globally(
-                    saved.to_dict(), apply_ctk_mode=True
-                )
-            else:
-                self.auth_service.update_theme_preference(self.current_user.id, new_theme)
-                ctk.set_appearance_mode(new_theme)
-        else:
-            ctk.set_appearance_mode(new_theme)
-
-        try:
-            self.configure(fg_color=config.COLORS["bg_dark"])
-            if hasattr(self, "content_frame") and self.content_frame.winfo_exists():
-                self.content_frame.configure(fg_color=config.COLORS["bg_dark"])
-            if hasattr(self, "sidebar") and self.sidebar.winfo_exists():
-                self.sidebar.configure(
-                    fg_color=config.COLORS["sidebar"],
-                    border_color=config.COLORS["border_dark"],
-                )
-            if hasattr(self, "user_card") and self.user_card.winfo_exists():
-                self.user_card.configure(
-                    fg_color=config.COLORS["card_dark"],
-                    border_color=config.COLORS["border_dark"],
-                )
-            self._refresh_user_avatar()
-        except Exception:
-            pass
-
-        if self.active_view and hasattr(self.active_view, "txt_content"):
-            try:
-                configure_syntax_tags(self.active_view.txt_content._textbox, force=True)
-            except Exception:
-                pass
-        if self._cached_diary_view is not None and self._cached_diary_view is not self.active_view:
-            try:
-                if self._cached_diary_view.winfo_exists():
-                    configure_syntax_tags(self._cached_diary_view.txt_content._textbox, force=True)
-                    self._cached_diary_view._spell_tag_mode = None
-                    self._cached_diary_view.refresh_theme()
-            except Exception:
-                pass
-        if isinstance(self.active_view, SettingsView):
-            self.apply_visual_settings(self.visual_settings, persisted=True)
-            return
-        if self.active_view and hasattr(self.active_view, "refresh_theme"):
-            try:
-                self.active_view.refresh_theme()
-            except Exception:
-                pass
 
     def _prompt_missing_cpf_if_needed(self, force: bool = False):
         """Solicita o cadastro de CPF no acesso apenas para Administradores que ainda não possuem CPF."""
@@ -1519,9 +1570,8 @@ class MainWindow(ctk.CTk):
         """Permite trocar rapidamente para outro usuário ativo sem voltar à tela de login."""
         if not self.current_user:
             return
-        if hasattr(self.active_view, "confirm_discard_if_unsaved"):
-            if not self.active_view.confirm_discard_if_unsaved():
-                return
+        if not self._confirm_discard_all_cached_views():
+            return
 
         diag = SwitchUserDialog(self, self.current_user, self.auth_service)
         if diag.selected_user is not None:
@@ -1529,9 +1579,8 @@ class MainWindow(ctk.CTk):
 
     def _handle_logout(self):
         """Verifica alterações não salvas antes de efetuar logout."""
-        if hasattr(self.active_view, "confirm_discard_if_unsaved"):
-            if not self.active_view.confirm_discard_if_unsaved():
-                return
+        if not self._confirm_discard_all_cached_views():
+            return
 
         confirmed = ask_confirmation(
             self, "Sair da Conta", "Deseja realmente sair da sua conta e bloquear o acesso?", kind="warning"
@@ -1541,9 +1590,8 @@ class MainWindow(ctk.CTk):
 
     def _on_close_window(self):
         """Verifica alterações não salvas antes de fechar o aplicativo."""
-        if hasattr(self.active_view, "confirm_discard_if_unsaved"):
-            if not self.active_view.confirm_discard_if_unsaved():
-                return
+        if not self._confirm_discard_all_cached_views():
+            return
         if self._auto_backup_timer_id is not None:
             try:
                 self.after_cancel(self._auto_backup_timer_id)
@@ -1685,18 +1733,16 @@ class MainWindow(ctk.CTk):
 
     def _check_updates_manually(self):
         """Acionado manualmente pelo usuário no rodapé da barra lateral."""
-        if hasattr(self, "btn_check_updates"):
-            self.btn_check_updates.configure(text="🔄 Verificando...", state="disabled")
+        self._checking_updates = True
+        self._refresh_update_button_visual()
         import threading
 
         def _worker():
             res = self.update_service.check_for_updates(timeout_sec=8)
 
             def _on_finish():
-                if hasattr(self, "btn_check_updates"):
-                    self.btn_check_updates.configure(
-                        text="🔄 Verificar Atualização", state="normal"
-                    )
+                self._checking_updates = False
+                self._refresh_update_button_visual()
                 if res.get("has_update"):
                     self._prompt_update_dialog(res)
                 elif res.get("error"):
@@ -1709,7 +1755,7 @@ class MainWindow(ctk.CTk):
                 else:
                     show_message(
                         self,
-                        "DailyNotes Atualizado",
+                        f"{config.APP_NAME} Atualizado",
                         f"Você já está utilizando a versão mais recente ({config.APP_VERSION})!",
                         kind="success",
                     )
@@ -1741,64 +1787,129 @@ class MainWindow(ctk.CTk):
         finally:
             self._schedule_auto_backup_check(delay_ms=15000)
 
-    def navigate_to(self, view_name: str, **kwargs):
-        """Troca a visualização principal garantindo verificação de dados pendentes."""
-        if hasattr(self.active_view, "confirm_discard_if_unsaved"):
-            if not self.active_view.confirm_discard_if_unsaved():
-                return
+    def _update_nav_button_highlight(self, previous_key: str, target_key: str):
+        """Atualiza o destaque somente dos botões afetados na barra lateral (evita redraw de todos)."""
+        if not previous_key:
+            for key, btn in self.nav_buttons.items():
+                if key == target_key:
+                    btn.configure(
+                        fg_color=config.COLORS["primary"],
+                        hover_color=config.COLORS["primary_hover"],
+                        text_color="#FFFFFF",
+                    )
+                else:
+                    btn.configure(
+                        fg_color="transparent",
+                        hover_color=config.COLORS["card_dark_alt"],
+                        text_color=config.COLORS["text_dark"],
+                    )
+            return
 
-        # Compatibilidade: 'backup' abre diretamente a seção 'Backup e Restauração' em Configurações
-        resolved_nav_key = "settings" if view_name in ("settings", "backup") else view_name
-        self._current_view_name = resolved_nav_key
-
-        # Atualiza destaques nos botões da barra lateral
-        for key, btn in self.nav_buttons.items():
-            if key == resolved_nav_key:
-                btn.configure(
-                    fg_color=config.COLORS["primary"],
-                    hover_color=config.COLORS["primary_hover"],
-                    text_color="#FFFFFF",
-                )
-            else:
-                btn.configure(
+        if previous_key != target_key:
+            prev_btn = self.nav_buttons.get(previous_key)
+            if prev_btn is not None and prev_btn.winfo_exists():
+                prev_btn.configure(
                     fg_color="transparent",
                     hover_color=config.COLORS["card_dark_alt"],
                     text_color=config.COLORS["text_dark"],
                 )
-
-        # Oculta o Diário em cache (evita recriar 26+ widgets CustomTkinter a cada troca de menu)
-        # ou destrói a tela ativa anterior
-        if self.active_view:
-            if self.active_view is self._cached_diary_view:
-                if hasattr(self.active_view, "pause_background_tasks"):
-                    self.active_view.pause_background_tasks()
-                self.active_view.pack_forget()
-            else:
-                self.active_view.destroy()
-            self.active_view = None
-
-        # Instancia ou reexibe a nova tela
-        if view_name == "diary":
-            target_date = kwargs.get("date_iso")
-            target_user_id = kwargs.get("user_id")
-
-            reuse_cache = (
-                self._cached_diary_view is not None
-                and self._cached_diary_view.winfo_exists()
-                and self._cached_diary_view.current_user.id == self.current_user.id
+        curr_btn = self.nav_buttons.get(target_key)
+        if curr_btn is not None and curr_btn.winfo_exists():
+            curr_btn.configure(
+                fg_color=config.COLORS["primary"],
+                hover_color=config.COLORS["primary_hover"],
+                text_color="#FFFFFF",
             )
 
-            if reuse_cache:
-                self.active_view = self._cached_diary_view
-                self.active_view.pack(fill="both", expand=True)
-                # Re-vincula Ctrl+S do toplevel para o Diário reaberto
+    def navigate_to(self, view_name: str, **kwargs):
+        """
+        Alterna entre as telas principais reutilizando instâncias em cache por usuário:
+        - Evita reconstrução completa e bloqueio de UI ao trocar de menu
+        - Preserva estado e textos em edição ao alternar entre telas
+        - Atualiza apenas dados modificados via fingerprint leve ao reabrir a tela.
+        """
+        # Compatibilidade: 'backup' abre diretamente a seção 'Backup e Restauração' em Configurações
+        resolved_nav_key = "settings" if view_name in ("settings", "backup") else view_name
+
+        # Permissão de administrador para gerenciamento de usuários
+        if resolved_nav_key == "users" and not self.current_user.is_admin:
+            show_message(self, "Acesso Negado", "Apenas administradores podem gerenciar usuários.", kind="danger")
+            self.navigate_to("diary")
+            return
+
+        # Se já estamos na tela solicitada sem parâmetros extras, nada a fazer (0 ms)
+        if (
+            self.active_view is not None
+            and self.active_view.winfo_exists()
+            and self._current_view_name == resolved_nav_key
+            and not kwargs
+            and view_name != "backup"
+        ):
+            return
+
+        # Em Configurações, se houver pré-visualização visual não salva ao sair, pergunta antes
+        if (
+            self.active_view is not None
+            and self._current_view_name != resolved_nav_key
+            and isinstance(self.active_view, SettingsView)
+            and hasattr(self.active_view, "confirm_discard_if_unsaved")
+        ):
+            if not self.active_view.confirm_discard_if_unsaved():
+                return
+
+        previous_nav_key = self._current_view_name
+        self._current_view_name = resolved_nav_key
+        self._update_nav_button_highlight(previous_nav_key, resolved_nav_key)
+
+        # Oculta a tela anterior mantendo-a em cache (preserva widgets e estado sem destruir!)
+        if self.active_view is not None:
+            if hasattr(self.active_view, "pause_background_tasks"):
                 try:
-                    self.bind("<Control-s>", self.active_view._on_toplevel_ctrl_s)
-                    self.bind("<Control-S>", self.active_view._on_toplevel_ctrl_s)
+                    self.active_view.pause_background_tasks()
                 except Exception:
                     pass
-            else:
-                self._clear_cached_diary_view()
+            try:
+                if self.active_view.winfo_exists():
+                    if previous_nav_key and self._view_cache.get(previous_nav_key) is self.active_view:
+                        self.active_view.pack_forget()
+                    else:
+                        self.active_view.destroy()
+            except Exception:
+                pass
+            self.active_view = None
+
+        # Verifica se há instância reutilizável em cache para o usuário atual
+        cached_view = self._view_cache.get(resolved_nav_key)
+        force_recreate_settings = (
+            resolved_nav_key == "settings"
+            and (
+                kwargs.get("draft_override") is not None
+                or kwargs.get("saved_snapshot_override") is not None
+            )
+        )
+        reuse_cache = (
+            cached_view is not None
+            and not force_recreate_settings
+            and cached_view.winfo_exists()
+            and getattr(cached_view, "current_user", None) is not None
+            and cached_view.current_user.id == self.current_user.id
+        )
+
+        created_now = False
+        if reuse_cache:
+            self.active_view = cached_view
+            self.active_view.pack(fill="both", expand=True)
+        else:
+            if cached_view is not None:
+                try:
+                    if cached_view.winfo_exists():
+                        cached_view.destroy()
+                except Exception:
+                    pass
+                self._view_cache.pop(resolved_nav_key, None)
+
+            created_now = True
+            if resolved_nav_key == "diary":
                 self.active_view = DiaryView(
                     self.content_frame,
                     current_user=self.current_user,
@@ -1810,124 +1921,136 @@ class MainWindow(ctk.CTk):
                     on_navigate_to_history=lambda d: self.navigate_to("history", initial_date=d),
                     on_navigate_to_import=lambda: self.navigate_to("import"),
                 )
-                self._cached_diary_view = self.active_view
+            elif resolved_nav_key == "notes":
+                self.active_view = NotesView(
+                    self.content_frame,
+                    current_user=self.current_user,
+                    note_service=self.note_service,
+                    spell_service=self.spell_service,
+                    import_service=self.import_service,
+                    initial_folder_id=kwargs.get("folder_id"),
+                    initial_note_id=kwargs.get("note_id"),
+                    highlight_query=kwargs.get("highlight_query"),
+                )
+            elif resolved_nav_key == "schedules":
+                self.active_view = SchedulesView(
+                    self.content_frame,
+                    current_user=self.current_user,
+                    schedule_service=self.schedule_service,
+                    task_service=self.task_service,
+                    on_open_diary_date=self._open_diary_from_search,
+                )
+            elif resolved_nav_key == "search":
+                self.active_view = SearchView(
+                    self.content_frame,
+                    current_user=self.current_user,
+                    search_service=self.search_service,
+                    auth_service=self.auth_service,
+                    backup_service=self.backup_service,
+                    on_open_diary_date=self._open_diary_from_search,
+                    diary_service=self.diary_service,
+                    on_open_folder_note=self._open_note_from_import,
+                    note_service=self.note_service,
+                )
+            elif resolved_nav_key == "history":
+                self.active_view = HistoryView(
+                    self.content_frame,
+                    current_user=self.current_user,
+                    diary_service=self.diary_service,
+                    on_open_diary_date=self._open_diary_from_history,
+                    initial_date_iso=kwargs.get("initial_date"),
+                    schedule_service=self.schedule_service,
+                    task_service=self.task_service,
+                    initial_filter=kwargs.get("event_filter", "all"),
+                    initial_showing_single_day=bool(kwargs.get("showing_single_day", False)),
+                )
+            elif resolved_nav_key == "import":
+                self.active_view = ImportView(
+                    self.content_frame,
+                    current_user=self.current_user,
+                    import_service=self.import_service,
+                    note_service=self.note_service,
+                    on_import_completed=self._on_import_finished,
+                    on_open_diary_date=self._open_diary_from_search,
+                    on_open_imported_note=self._open_note_from_import,
+                )
+            elif resolved_nav_key == "settings":
+                initial_sec = kwargs.get("section") or ("backup" if view_name == "backup" else "appearance")
+                self.active_view = SettingsView(
+                    self.content_frame,
+                    current_user=self.current_user,
+                    settings_service=self.settings_service,
+                    backup_service=self.backup_service,
+                    diary_service=self.diary_service,
+                    spell_service=self.spell_service,
+                    on_apply_settings=self.apply_visual_settings,
+                    on_data_restored=self._on_backup_data_restored,
+                    on_open_change_password=self._open_change_password_dialog,
+                    on_open_register_cpf=self._open_register_cpf_dialog,
+                    on_open_shortcuts=self._open_shortcuts_dialog,
+                    on_open_whats_new=self._open_whats_new_dialog,
+                    on_check_updates=self._check_updates_manually,
+                    initial_section=initial_sec,
+                    draft_override=kwargs.get("draft_override"),
+                    saved_snapshot_override=kwargs.get("saved_snapshot_override"),
+                    preview_active=bool(kwargs.get("preview_active", False)),
+                )
+            elif resolved_nav_key == "users":
+                self.active_view = UsersView(
+                    self.content_frame,
+                    current_user=self.current_user,
+                    auth_service=self.auth_service,
+                )
+
+            if self.active_view is not None:
+                self._view_cache[resolved_nav_key] = self.active_view
                 self.active_view.pack(fill="both", expand=True)
 
-            if target_user_id and self.current_user.can_view_other_diaries:
-                all_u = self.auth_service.list_users(self.current_user)
-                for u in all_u:
-                    if u.id == target_user_id:
-                        self.active_view.target_user = u
-                        break
-
-            if target_date:
-                self.active_view.set_date(target_date)
-            elif reuse_cache:
-                self.active_view.reload_on_reopen()
-
-        elif view_name == "notes":
-            self.active_view = NotesView(
-                self.content_frame,
-                current_user=self.current_user,
-                note_service=self.note_service,
-                spell_service=self.spell_service,
-                import_service=self.import_service,
-                initial_folder_id=kwargs.get("folder_id"),
-                initial_note_id=kwargs.get("note_id"),
-                highlight_query=kwargs.get("highlight_query"),
-            )
-            self.active_view.pack(fill="both", expand=True)
-
-        elif view_name == "schedules":
-            self.active_view = SchedulesView(
-                self.content_frame,
-                current_user=self.current_user,
-                schedule_service=self.schedule_service,
-                task_service=self.task_service,
-                on_open_diary_date=self._open_diary_from_search,
-            )
-            self.active_view.pack(fill="both", expand=True)
-
-        elif view_name == "search":
-            self.active_view = SearchView(
-                self.content_frame,
-                current_user=self.current_user,
-                search_service=self.search_service,
-                auth_service=self.auth_service,
-                backup_service=self.backup_service,
-                on_open_diary_date=self._open_diary_from_search,
-                diary_service=self.diary_service,
-                on_open_folder_note=self._open_note_from_import,
-                note_service=self.note_service,
-            )
-            self.active_view.pack(fill="both", expand=True)
-
-        elif view_name == "history":
-            initial_date = kwargs.get("initial_date")
-            self.active_view = HistoryView(
-                self.content_frame,
-                current_user=self.current_user,
-                diary_service=self.diary_service,
-                on_open_diary_date=self._open_diary_from_history,
-                initial_date_iso=initial_date,
-            )
-            self.active_view.pack(fill="both", expand=True)
-
-        elif view_name == "import":
-            self.active_view = ImportView(
-                self.content_frame,
-                current_user=self.current_user,
-                import_service=self.import_service,
-                note_service=self.note_service,
-                on_import_completed=self._on_import_finished,
-                on_open_diary_date=self._open_diary_from_search,
-                on_open_imported_note=self._open_note_from_import,
-            )
-            self.active_view.pack(fill="both", expand=True)
-
-        elif view_name in ("settings", "backup"):
-            initial_sec = kwargs.get("section") or ("backup" if view_name == "backup" else "appearance")
-            self.active_view = SettingsView(
-                self.content_frame,
-                current_user=self.current_user,
-                settings_service=self.settings_service,
-                backup_service=self.backup_service,
-                diary_service=self.diary_service,
-                spell_service=self.spell_service,
-                on_apply_settings=self.apply_visual_settings,
-                on_data_restored=self._on_backup_data_restored,
-                on_open_change_password=self._open_change_password_dialog,
-                on_open_register_cpf=self._open_register_cpf_dialog,
-                on_open_shortcuts=self._open_shortcuts_dialog,
-                on_open_whats_new=self._open_whats_new_dialog,
-                on_check_updates=self._check_updates_manually,
-                initial_section=initial_sec,
-                draft_override=kwargs.get("draft_override"),
-                saved_snapshot_override=kwargs.get("saved_snapshot_override"),
-                preview_active=bool(kwargs.get("preview_active", False)),
-            )
-            self.active_view.pack(fill="both", expand=True)
-
-        elif view_name == "users":
-            if not self.current_user.is_admin:
-                show_message(self, "Acesso Negado", "Apenas administradores podem gerenciar usuários.", kind="danger")
-                self.navigate_to("diary")
-                return
-
-            self.active_view = UsersView(
-                self.content_frame,
-                current_user=self.current_user,
-                auth_service=self.auth_service,
-            )
-            self.active_view.pack(fill="both", expand=True)
-
-        # Aplica globalmente as fontes configuradas e cores de seleção apenas se ainda não aplicadas nesta view
+        # Ativação / parâmetros pós-exibição da tela
         if self.active_view is not None:
+            if resolved_nav_key == "diary":
+                if reuse_cache:
+                    try:
+                        self.bind("<Control-s>", self.active_view._on_toplevel_ctrl_s)
+                        self.bind("<Control-S>", self.active_view._on_toplevel_ctrl_s)
+                    except Exception:
+                        pass
+                target_date = kwargs.get("date_iso")
+                target_user_id = kwargs.get("user_id")
+                if target_user_id and self.current_user.can_view_other_diaries:
+                    all_u = self.auth_service.list_users(self.current_user)
+                    for u in all_u:
+                        if u.id == target_user_id:
+                            self.active_view.target_user = u
+                            break
+                if target_date:
+                    self.active_view.set_date(target_date)
+                elif reuse_cache:
+                    self.active_view.reload_on_reopen()
+            elif reuse_cache:
+                if resolved_nav_key == "notes":
+                    try:
+                        self.bind("<Control-s>", self.active_view._on_toplevel_ctrl_s)
+                        self.bind("<Control-S>", self.active_view._on_toplevel_ctrl_s)
+                    except Exception:
+                        pass
+                if resolved_nav_key == "settings":
+                    target_sec = kwargs.get("section") or ("backup" if view_name == "backup" else None)
+                    if target_sec and hasattr(self.active_view, "select_section"):
+                        self.active_view.select_section(target_sec)
+                if hasattr(self.active_view, "on_view_activated"):
+                    try:
+                        self.active_view.on_view_activated(**kwargs)
+                    except Exception:
+                        pass
+
+            # Aplica fontes globais apenas quando ainda não aplicadas nesta assinatura visual;
+            # NÃO chama refresh_theme() redundantemente logo após __init__ (a tela já nasce com o tema ativo).
             try:
                 vis_sig = tuple(sorted(self.visual_settings.items()))
                 if getattr(self.active_view, "_applied_visual_sig", None) != vis_sig:
                     apply_global_fonts_to_tree(self.active_view, self.visual_settings)
-                    if hasattr(self.active_view, "refresh_theme"):
+                    if not created_now and hasattr(self.active_view, "refresh_theme"):
                         self.active_view.refresh_theme()
                     self.active_view._applied_visual_sig = vis_sig
             except Exception:

@@ -1,6 +1,6 @@
 """
 Tela principal do Gerenciador de Tarefas e Agendamentos (evolução do menu Agendamentos).
-Experiência estilo Microsoft To Do integrada ao Diário de Anotações:
+Experiência estilo Microsoft To Do integrada ao Anotações Inteligente:
 - Indicadores de produtividade (Pendentes, Em andamento, Concluídas, Atrasadas, Para hoje)
 - 8 abas/visões rápidas + pesquisa em título/descrição/histórico + filtros + ordenação
 - Listagem moderna com alteração rápida de status e destaque visual para tarefas do dia/atrasadas
@@ -8,10 +8,12 @@ Experiência estilo Microsoft To Do integrada ao Diário de Anotações:
 """
 
 import datetime
-from typing import Callable, Dict, List, Optional, Tuple
+import tkinter as tk
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import customtkinter as ctk
 
 import config
+from database.connection import get_data_fingerprint
 from models.user import User
 from models.task import (
     PRIORITY_LABELS,
@@ -97,12 +99,15 @@ class SchedulesView(ctk.CTkFrame):
         self.selected_task_id: Optional[int] = None
         self.history_descending: bool = False
         self._tasks_cache: List[Task] = []
-        self._card_frames: Dict[int, ctk.CTkFrame] = {}
-        self._card_last_note_labels: Dict[int, ctk.CTkLabel] = {}
-        self._card_history_buttons: Dict[int, ctk.CTkButton] = {}
-        self._wrap_labels: List[Tuple[ctk.CTkLabel, int]] = []
+        self._card_frames: Dict[int, Any] = {}
+        self._card_last_note_labels: Dict[int, Any] = {}
+        self._card_history_buttons: Dict[int, Any] = {}
+        self._wrap_labels: List[Tuple[Any, int]] = []
         self._last_list_width: int = 0
         self._wrap_resize_job: Optional[str] = None
+        self._render_token: int = 0
+        self._render_job_id: Optional[str] = None
+        self._last_data_fingerprint: Optional[Tuple[Any, ...]] = None
         self._detail_dialog: Optional[TaskDetailDialog] = None
         self._history_dialog: Optional[TaskHistoryDialog] = None
         self._tab_buttons: Dict[str, ctk.CTkButton] = {}
@@ -115,8 +120,10 @@ class SchedulesView(ctk.CTkFrame):
         self._build_ui()
         self.refresh()
 
-    def destroy(self):
-        for attr in ("_search_after_id", "_wrap_resize_job"):
+    def pause_background_tasks(self):
+        """Cancela jobs pendentes de busca/renderização ao ocultar a tela em cache."""
+        self._render_token += 1
+        for attr in ("_search_after_id", "_wrap_resize_job", "_render_job_id"):
             tid = getattr(self, attr, None)
             if tid is not None:
                 try:
@@ -124,6 +131,28 @@ class SchedulesView(ctk.CTkFrame):
                 except Exception:
                     pass
                 setattr(self, attr, None)
+
+    def _compute_data_fingerprint(self) -> Tuple[Any, ...]:
+        return get_data_fingerprint(
+            self.task_service.db_path,
+            self.current_user.id,
+            ("tarefas", "historico_tarefas", "lembretes_tarefas"),
+        )
+
+    def on_view_activated(self, **_kwargs):
+        """Só recarrega a lista ao reabrir em cache se alguma tarefa/histórico/lembrete mudou."""
+        if not self.winfo_exists():
+            return
+        curr_fp = self._compute_data_fingerprint()
+        if curr_fp != self._last_data_fingerprint:
+            self.refresh()
+
+    def refresh_theme(self):
+        if self.winfo_exists():
+            self.refresh()
+
+    def destroy(self):
+        self.pause_background_tasks()
         for dlg_attr in ("_detail_dialog", "_history_dialog"):
             dlg = getattr(self, dlg_attr, None)
             if dlg is not None:
@@ -620,10 +649,19 @@ class SchedulesView(ctk.CTkFrame):
     # ==========================================================================
 
     def refresh(self):
-        """Recarrega indicadores, listagem filtrada e painel de detalhes."""
+        """Recarrega indicadores, listagem filtrada e painel de detalhes (com renderização leve/progressiva)."""
         if not self.winfo_exists():
             return
 
+        self._render_token += 1
+        if self._render_job_id is not None:
+            try:
+                self.after_cancel(self._render_job_id)
+            except Exception:
+                pass
+            self._render_job_id = None
+
+        self._last_data_fingerprint = self._compute_data_fingerprint()
         counts = self.task_service.get_summary_counts(self.current_user.id)
         for key, lbl in self._summary_labels.items():
             lbl.configure(text=str(counts.get(key, 0)))
@@ -682,16 +720,37 @@ class SchedulesView(ctk.CTkFrame):
         if not tasks:
             self._render_empty_list_state()
         else:
-            for task in tasks:
+            # Renderiza os primeiros cards imediatamente (área visível); continua em lotes sem travar a UI
+            initial_sync = 6
+            token = self._render_token
+            for task in tasks[:initial_sync]:
                 self._render_task_card(task)
+
+            if len(tasks) > initial_sync:
+                def _render_next_batch(start_idx: int):
+                    self._render_job_id = None
+                    if token != self._render_token or not self.winfo_exists():
+                        return
+                    end_idx = min(len(tasks), start_idx + 6)
+                    for t in tasks[start_idx:end_idx]:
+                        self._render_task_card(t)
+                    if end_idx < len(tasks):
+                        self._render_job_id = self.after(12, lambda: _render_next_batch(end_idx))
+                    else:
+                        self._highlight_selected_card()
+                        self.after_idle(self._update_card_wraplengths)
+
+                self._render_job_id = self.after(15, lambda: _render_next_batch(initial_sync))
 
         # Mantém referência visual da tarefa selecionada se ainda existir
         if self.selected_task_id is not None:
-            still_exists = self.task_service.get_task_by_id(
-                self.selected_task_id, self.current_user.id, include_details=False
-            )
-            if still_exists is None:
-                self.selected_task_id = tasks[0].id if tasks else None
+            task_ids_set = {t.id for t in tasks}
+            if self.selected_task_id not in task_ids_set:
+                still_exists = self.task_service.get_task_by_id(
+                    self.selected_task_id, self.current_user.id, include_details=False
+                )
+                if still_exists is None:
+                    self.selected_task_id = tasks[0].id if tasks else None
         elif tasks:
             self.selected_task_id = tasks[0].id
 
@@ -781,89 +840,113 @@ class SchedulesView(ctk.CTkFrame):
             return ("#D97706", "#F59E0B")
         return PRIORITY_COLORS.get(task.priority, ("#2563EB", "#3B82F6"))
 
+    @staticmethod
+    def _res_col(token, is_dark: bool) -> str:
+        if isinstance(token, (tuple, list)):
+            return str(token[1 if is_dark else 0])
+        return str(token)
+
     def _render_task_card(self, task: Task):
-        accent = self._get_task_accent_color(task)
+        from utils.theme_manager import get_active_visual_settings
+
+        is_dark = ctk.get_appearance_mode() == "Dark"
+        fam = str(get_active_visual_settings().get("fonte_geral") or "Segoe UI")
+
+        card_bg = self._res_col(config.COLORS["card_dark_alt"], is_dark)
+        inner_bg = self._res_col(config.COLORS["card_dark"], is_dark)
+        border_col = self._res_col(config.COLORS["border_dark"], is_dark)
+        primary_col = self._res_col(config.COLORS["primary"], is_dark)
+        text_col = self._res_col(config.COLORS["text_dark"], is_dark)
+        muted_col = self._res_col(config.COLORS["text_muted"], is_dark)
+        btn_fg = self._res_col(config.COLORS["button_text"], is_dark)
+
+        accent = self._res_col(self._get_task_accent_color(task), is_dark)
         is_selected = task.id == self.selected_task_id
         overdue = task.is_overdue()
         due_today = task.is_due_today()
 
-        card = ctk.CTkFrame(
+        card = tk.Frame(
             self.list_scroll,
-            corner_radius=10,
-            fg_color=config.COLORS["card_dark_alt"],
-            border_width=2 if is_selected else 1,
-            border_color=config.COLORS["primary"] if is_selected else config.COLORS["border_dark"],
+            bg=card_bg,
+            bd=0,
+            highlightthickness=2 if is_selected else 1,
+            highlightbackground=primary_col if is_selected else border_col,
+            highlightcolor=primary_col if is_selected else border_col,
             cursor="hand2",
         )
         card.pack(fill="x", padx=4, pady=5)
         self._card_frames[task.id] = card
 
         # Faixa lateral colorida de indicador visual
-        bar = ctk.CTkFrame(card, width=5, corner_radius=3, fg_color=accent)
+        bar = tk.Frame(card, width=5, bg=accent, bd=0, highlightthickness=0, cursor="hand2")
         bar.pack(side="left", fill="y", padx=(7, 10), pady=10)
 
-        body = ctk.CTkFrame(card, fg_color="transparent")
+        body = tk.Frame(card, bg=card_bg, bd=0, highlightthickness=0, cursor="hand2")
         body.pack(side="left", fill="both", expand=True, padx=(0, 12), pady=10)
 
         # --- Linha 1: Concluir rápido + Título completo adaptativo + Ações rápidas ---
-        top_row = ctk.CTkFrame(body, fg_color="transparent")
+        top_row = tk.Frame(body, bg=card_bg, bd=0, highlightthickness=0, cursor="hand2")
         top_row.pack(fill="x")
 
         toggle_icon = "✓" if task.is_completed else "○"
-        toggle_fg = ("#059669", "#10B981") if task.is_completed else "transparent"
-        toggle_txt = "#FFFFFF" if task.is_completed else config.COLORS["text_muted"]
-        btn_check = ctk.CTkButton(
+        green_hex = "#10B981" if is_dark else "#059669"
+        toggle_bg = green_hex if task.is_completed else inner_bg
+        toggle_fg = "#FFFFFF" if task.is_completed else muted_col
+        btn_check = tk.Button(
             top_row,
             text=toggle_icon,
-            width=26,
-            height=26,
-            corner_radius=13,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color=toggle_fg,
-            hover_color=("#059669", "#10B981"),
-            border_width=1,
-            border_color=("#059669", "#10B981") if task.is_completed else config.COLORS["border_dark"],
-            text_color=toggle_txt,
+            width=2,
+            bg=toggle_bg,
+            fg=toggle_fg,
+            activebackground=green_hex,
+            activeforeground="#FFFFFF",
+            font=(fam, 10, "bold"),
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=green_hex if task.is_completed else border_col,
+            cursor="hand2",
             command=lambda t=task: self._handle_quick_toggle_complete(t),
         )
         btn_check.pack(side="left", padx=(0, 8), anchor="n")
 
-        title_font = ctk.CTkFont(
-            size=14,
-            weight="bold",
-            overstrike=task.is_completed or task.is_canceled,
-        )
-        title_color = (
-            config.COLORS["text_muted"]
+        title_font = (
+            (fam, 11, "bold overstrike")
             if (task.is_completed or task.is_canceled)
-            else config.COLORS["text_dark"]
+            else (fam, 11, "bold")
         )
-        lbl_title = ctk.CTkLabel(
+        title_color = muted_col if (task.is_completed or task.is_canceled) else text_col
+        lbl_title = tk.Label(
             top_row,
             text=task.title,
+            bg=card_bg,
+            fg=title_color,
             font=title_font,
-            text_color=title_color,
             anchor="w",
             justify="left",
             wraplength=self._current_wrap_width(420),
+            cursor="hand2",
         )
         lbl_title.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self._wrap_labels.append((lbl_title, 420))
 
-        right_controls = ctk.CTkFrame(top_row, fg_color="transparent")
+        right_controls = tk.Frame(top_row, bg=card_bg, bd=0, highlightthickness=0)
         right_controls.pack(side="right", anchor="n")
 
         # Botão dedicado para visualizar o Histórico completo (somente leitura)
-        btn_history = ctk.CTkButton(
+        btn_history = tk.Button(
             right_controls,
             text="📜 Histórico",
-            width=98,
-            height=28,
-            corner_radius=6,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            fg_color=config.COLORS["card_dark"],
-            hover_color=config.COLORS["primary"],
-            text_color=config.COLORS["button_text"],
+            bg=inner_bg,
+            fg=btn_fg,
+            activebackground=primary_col,
+            activeforeground="#FFFFFF",
+            font=(fam, 9, "bold"),
+            relief="flat",
+            bd=0,
+            padx=9,
+            pady=4,
+            cursor="hand2",
             command=lambda tid=task.id: self.open_task_history(tid),
         )
         btn_history.pack(side="left", padx=(0, 6))
@@ -876,7 +959,7 @@ class SchedulesView(ctk.CTkFrame):
             width=124,
             height=28,
             corner_radius=6,
-            font=ctk.CTkFont(size=11, weight="bold"),
+            font=ctk.CTkFont(family=fam, size=11, weight="bold"),
             fg_color=STATUS_COLORS.get(task.status, ("#2563EB", "#3B82F6")),
             button_color=STATUS_COLORS.get(task.status, ("#2563EB", "#3B82F6")),
             button_hover_color=config.COLORS["primary_hover"],
@@ -886,95 +969,104 @@ class SchedulesView(ctk.CTkFrame):
         opt_card_status.set(task.status_label)
         opt_card_status.pack(side="left", padx=(0, 6))
 
-        btn_details = ctk.CTkButton(
+        btn_details = tk.Button(
             right_controls,
             text="🔍 Detalhes",
-            width=92,
-            height=28,
-            corner_radius=6,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            fg_color=config.COLORS["card_dark"],
-            hover_color=config.COLORS["primary"],
-            text_color=config.COLORS["button_text"],
+            bg=inner_bg,
+            fg=btn_fg,
+            activebackground=primary_col,
+            activeforeground="#FFFFFF",
+            font=(fam, 9, "bold"),
+            relief="flat",
+            bd=0,
+            padx=9,
+            pady=4,
+            cursor="hand2",
             command=lambda tid=task.id: self.open_task_details(tid),
         )
         btn_details.pack(side="left")
 
         # --- Linha 2: Badges + Data Prevista + Última Atualização ---
-        badges_row = ctk.CTkFrame(body, fg_color="transparent")
+        badges_row = tk.Frame(body, bg=card_bg, bd=0, highlightthickness=0, cursor="hand2")
         badges_row.pack(fill="x", pady=(6, 4))
 
         self._make_pill(
             badges_row,
             f"{PRIORITY_ICONS.get(task.priority, '🔵')} {task.priority_label}",
-            PRIORITY_COLORS.get(task.priority, ("#2563EB", "#3B82F6")),
+            self._res_col(PRIORITY_COLORS.get(task.priority, ("#2563EB", "#3B82F6")), is_dark),
+            fam=fam,
         )
 
         if overdue:
-            self._make_pill(badges_row, "⚠️ Atrasada", ("#DC2626", "#EF4444"))
+            self._make_pill(badges_row, "⚠️ Atrasada", "#EF4444" if is_dark else "#DC2626", fam=fam)
         elif due_today:
-            self._make_pill(badges_row, "☀️ Hoje", ("#D97706", "#F59E0B"))
+            self._make_pill(badges_row, "☀️ Hoje", "#F59E0B" if is_dark else "#D97706", fam=fam)
 
         if task.category:
-            self._make_pill(badges_row, f"🏷️ {task.category}", ("#475569", "#475569"))
+            self._make_pill(badges_row, f"🏷️ {task.category}", "#475569", fam=fam)
 
         if task.reminder_enabled and task.active_reminders_count > 0:
-            self._make_pill(badges_row, "🔔 Lembrete", ("#0284C7", "#0EA5E9"))
+            self._make_pill(badges_row, "🔔 Lembrete", "#0EA5E9" if is_dark else "#0284C7", fam=fam)
 
         if task.history_count > 0:
-            self._make_pill(
-                badges_row,
-                f"💬 {task.history_count}",
-                ("#64748B", "#475569"),
-            )
+            self._make_pill(badges_row, f"💬 {task.history_count}", "#475569" if is_dark else "#64748B", fam=fam)
 
-        due_color = ("#DC2626", "#F87171") if overdue else config.COLORS["text_muted"]
-        lbl_due = ctk.CTkLabel(
+        due_color = ("#F87171" if is_dark else "#DC2626") if overdue else muted_col
+        lbl_due = tk.Label(
             badges_row,
             text=f"📅 Previsto: {task.due_display}",
-            font=ctk.CTkFont(size=11, weight="bold" if (overdue or due_today) else "normal"),
-            text_color=due_color,
+            bg=card_bg,
+            fg=due_color,
+            font=(fam, 9, "bold" if (overdue or due_today) else "normal"),
             anchor="w",
+            cursor="hand2",
         )
         lbl_due.pack(side="left", padx=(8, 12))
 
-        lbl_updated = ctk.CTkLabel(
+        lbl_updated = tk.Label(
             badges_row,
             text=f"🕒 Atualizado: {task.last_update_br}",
-            font=ctk.CTkFont(size=11),
-            text_color=config.COLORS["text_muted"],
+            bg=card_bg,
+            fg=muted_col,
+            font=(fam, 9),
             anchor="e",
+            cursor="hand2",
         )
         lbl_updated.pack(side="right")
 
         # --- Linha 3: Última anotação registrada (tamanho acompanha o conteúdo da tarefa) ---
         last_note_raw = (task.last_update_note or "").strip()
-        last_box = ctk.CTkFrame(
+        last_box = tk.Frame(
             body,
-            corner_radius=7,
-            fg_color=config.COLORS["card_dark"],
-            border_width=1,
-            border_color=config.COLORS["border_dark"],
+            bg=inner_bg,
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=border_col,
+            cursor="hand2",
         )
         last_box.pack(fill="x", pady=(4, 0))
 
-        lbl_last_hdr = ctk.CTkLabel(
+        lbl_last_hdr = tk.Label(
             last_box,
             text=f"💬 Última anotação ({task.last_update_br}):" if last_note_raw else "💬 Última anotação:",
-            font=ctk.CTkFont(size=10, weight="bold"),
-            text_color=config.COLORS["text_muted"],
+            bg=inner_bg,
+            fg=muted_col,
+            font=(fam, 8, "bold"),
             anchor="w",
+            cursor="hand2",
         )
         lbl_last_hdr.pack(fill="x", padx=10, pady=(5, 1))
 
-        lbl_last_body = ctk.CTkLabel(
+        lbl_last_body = tk.Label(
             last_box,
             text=last_note_raw if last_note_raw else "Nenhuma anotação registrada ainda.",
-            font=ctk.CTkFont(size=12, slant="roman" if last_note_raw else "italic"),
-            text_color=config.COLORS["text_dark"] if last_note_raw else config.COLORS["text_muted"],
+            bg=inner_bg,
+            fg=text_col if last_note_raw else muted_col,
+            font=(fam, 9, "normal" if last_note_raw else "italic"),
             anchor="w",
             justify="left",
             wraplength=self._current_wrap_width(96),
+            cursor="hand2",
         )
         lbl_last_body.pack(fill="x", padx=10, pady=(0, 6))
         self._wrap_labels.append((lbl_last_body, 96))
@@ -986,31 +1078,46 @@ class SchedulesView(ctk.CTkFrame):
             lbl_due, lbl_updated, last_box, lbl_last_hdr, lbl_last_body,
         )
         for clickable in clickable_widgets:
-            clickable.bind("<Button-1>", lambda _e, tid=task.id: self.open_task_details(tid))
+            clickable.bind("<Button-1>", lambda _e=None, tid=task.id: self.open_task_details(tid))
 
     @staticmethod
-    def _make_pill(parent, text: str, fg_color):
-        pill = ctk.CTkLabel(
+    def _make_pill(parent, text: str, fg_color, fam: str = "Segoe UI"):
+        if isinstance(fg_color, (tuple, list)):
+            is_dark = ctk.get_appearance_mode() == "Dark"
+            bg_hex = str(fg_color[1 if is_dark else 0])
+        else:
+            bg_hex = str(fg_color)
+        pill = tk.Label(
             parent,
             text=text,
-            font=ctk.CTkFont(size=10, weight="bold"),
-            fg_color=fg_color,
-            text_color="#FFFFFF",
-            corner_radius=6,
-            padx=7,
-            pady=2,
+            font=(fam, 8, "bold"),
+            bg=bg_hex,
+            fg="#FFFFFF",
+            padx=6,
+            pady=1,
         )
         pill.pack(side="left", padx=(0, 5))
         return pill
 
     def _highlight_selected_card(self):
+        is_dark = ctk.get_appearance_mode() == "Dark"
+        primary_col = self._res_col(config.COLORS["primary"], is_dark)
+        border_col = self._res_col(config.COLORS["border_dark"], is_dark)
         for tid, card in self._card_frames.items():
             if not card.winfo_exists():
                 continue
             if tid == self.selected_task_id:
-                card.configure(border_width=2, border_color=config.COLORS["primary"])
+                card.configure(
+                    highlightthickness=2,
+                    highlightbackground=primary_col,
+                    highlightcolor=primary_col,
+                )
             else:
-                card.configure(border_width=1, border_color=config.COLORS["border_dark"])
+                card.configure(
+                    highlightthickness=1,
+                    highlightbackground=border_col,
+                    highlightcolor=border_col,
+                )
 
     def open_task_details(self, task_id: int) -> Optional[TaskDetailDialog]:
         """Abre a nova tela dedicada com informações somente visualização, opções de edição e histórico."""
@@ -1213,7 +1320,7 @@ class SchedulesView(ctk.CTkFrame):
         if preview:
             msg += f"\n{preview}"
         send_windows_notification(
-            title=f"⏰ Tarefa DailyNotes: {task.title}",
+            title=f"⏰ Tarefa - {config.APP_NAME}: {task.title}",
             message=msg,
             play_sound=True,
             task_id=task.id,
@@ -1228,7 +1335,7 @@ class SchedulesView(ctk.CTkFrame):
     def _handle_test_notification(self):
         now_time = datetime.datetime.now().strftime("%H:%M")
         send_windows_notification(
-            title="⏰ DailyNotes - Teste de Notificação",
+            title=f"⏰ {config.APP_NAME} - Teste de Notificação",
             message=f"As notificações do Gerenciador de Tarefas estão funcionando às {now_time}!",
             play_sound=True,
         )

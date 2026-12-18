@@ -27,7 +27,7 @@ def create_app_payload_zip(app_dir: str, output_zip: str):
 
 def build():
     print("=" * 70)
-    print("  Diário de Anotações Inteligente - Gerador de Pacote Instalador")
+    print("  Anotações Inteligente - Gerador de Pacote Instalador")
     print("=" * 70)
 
     # 1. Garante que os ícones estão criados/atualizados

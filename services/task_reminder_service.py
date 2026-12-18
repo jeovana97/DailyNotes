@@ -568,7 +568,11 @@ class TaskReminderService:
                     items.sort(key=lambda x: type_priority.get(x[1].reminder_type, 9))
                     primary_task, primary_rem, primary_reason = items[0]
 
-                    prefix = "🚨 Tarefa Atrasada" if primary_rem.reminder_type == "overdue" else "⏰ Tarefa DailyNotes"
+                    prefix = (
+                        "🚨 Tarefa Atrasada"
+                        if primary_rem.reminder_type == "overdue"
+                        else f"⏰ Tarefa - {config.APP_NAME}"
+                    )
                     toast_title = f"{prefix}: {primary_task.title}"
                     desc_preview = primary_task.description[:120].replace("\n", " ") if primary_task.description else ""
                     toast_msg = f"{primary_reason}\nPrioridade: {primary_task.priority_label}"

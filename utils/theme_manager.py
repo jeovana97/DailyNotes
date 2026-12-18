@@ -1,6 +1,6 @@
 """
 Gerenciador Central de Temas, Paletas de Cores, Fontes e Avatar de Perfil
-para o Diário de Anotações Inteligente.
+para o Anotações Inteligente.
 
 Responsabilidades:
 - Definir os 11 temas oficiais (Claro, Escuro, Azul, Roxo, Lilás, Rosa, Vermelho,
@@ -280,6 +280,209 @@ def blend_colors(hex_a: str, hex_b: str, weight_a: float = 0.5) -> str:
         ga * w + gb * (1.0 - w),
         ba * w + bb * (1.0 - w),
     )
+
+
+def relative_luminance(hex_color: str) -> float:
+    """Calcula a luminância relativa WCAG 2.1 (0.0 a 1.0) de uma cor hexadecimal."""
+    r, g, b = _hex_to_rgb(hex_color)
+    channels = []
+    for c in (r / 255.0, g / 255.0, b / 255.0):
+        channels.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def contrast_ratio(color_a: str, color_b: str) -> float:
+    """Retorna a razão de contraste WCAG entre duas cores (1.0 a 21.0)."""
+    la = relative_luminance(color_a)
+    lb = relative_luminance(color_b)
+    lighter, darker = (la, lb) if la >= lb else (lb, la)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def ensure_readable_text(
+    preferred_fg: str,
+    bg_hex: str,
+    min_ratio: float = 4.5,
+) -> str:
+    """
+    Retorna `preferred_fg` se ele possuir contraste suficiente sobre `bg_hex`;
+    caso contrário retorna a cor de alto contraste ('#FFFFFF' ou '#0F172A') com melhor leitura.
+    """
+    pref = normalize_hex_color(preferred_fg, "#0F172A")
+    bg = normalize_hex_color(bg_hex, "#FFFFFF")
+    if contrast_ratio(pref, bg) >= min_ratio:
+        return pref
+    white_ratio = contrast_ratio("#FFFFFF", bg)
+    dark_ratio = contrast_ratio("#0F172A", bg)
+    return "#FFFFFF" if white_ratio >= dark_ratio else "#0F172A"
+
+
+def build_calendar_palette(settings: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """
+    Constrói uma paleta completa e com contraste WCAG garantido para o Calendário
+    a partir das configurações visuais ativas (Claro, Escuro, 9 temas coloridos ou Personalizado).
+    Nenhuma cor fixa impede a adaptação visual do calendário ao tema do usuário.
+    """
+    clean = sanitize_visual_settings(settings or ACTIVE_VISUAL_SETTINGS)
+    bg = clean["cor_fundo"]
+    panel = clean["cor_painel"]
+    menu = clean["cor_menu"]
+    button = clean["cor_botao"]
+    text = clean["cor_texto"]
+    accent = clean["cor_destaque"]
+    border = clean["cor_borda"]
+
+    dark_panel = is_dark_color(panel)
+
+    # Superfícies do calendário
+    calendar_bg = panel
+    calendar_border = border
+    header_bg = menu
+    header_text = ensure_readable_text(text, header_bg, min_ratio=4.2)
+    weekend_header_fg = ensure_readable_text(
+        blend_colors(accent, header_text, 0.45), header_bg, min_ratio=4.0
+    )
+
+    cell_bg = panel
+    cell_other_month_bg = blend_colors(bg, panel, 0.72)
+    cell_border = blend_colors(border, panel, 0.58)
+    cell_hover_bg = blend_colors(accent, panel, 0.14 if not dark_panel else 0.22)
+    cell_hover_border = accent
+
+    day_number_fg = ensure_readable_text(text, cell_bg, min_ratio=4.5)
+    day_other_month_fg = blend_colors(day_number_fg, cell_other_month_bg, 0.46)
+    muted_fg = ensure_readable_text(
+        blend_colors(text, panel, 0.62), panel, min_ratio=3.2
+    )
+
+    # Dia atual (Hoje)
+    today_bg = blend_colors(accent, panel, 0.12 if not dark_panel else 0.22)
+    today_hover_bg = blend_colors(accent, panel, 0.20 if not dark_panel else 0.30)
+    today_border = accent
+    today_badge_bg = accent
+    today_badge_fg = ensure_readable_text("#FFFFFF", today_badge_bg, min_ratio=4.5)
+
+    # Dia selecionado
+    selected_bg = blend_colors(accent, panel, 0.22 if not dark_panel else 0.34)
+    selected_hover_bg = blend_colors(accent, panel, 0.30 if not dark_panel else 0.42)
+    selected_border = accent
+    selected_day_fg = ensure_readable_text(text, selected_bg, min_ratio=4.5)
+
+    # Botões de navegação e controles do cabeçalho
+    nav_btn_bg = button
+    nav_btn_hover = shift_color(button, -0.12 if not is_dark_color(button) else 0.14)
+    nav_btn_fg = ensure_readable_text(text, nav_btn_bg, min_ratio=4.5)
+    # Garante contraste adequado do texto também sobre o estado hover
+    if contrast_ratio(nav_btn_fg, nav_btn_hover) < 4.0:
+        nav_btn_hover = blend_colors(button, panel, 0.7)
+    nav_btn_hover_fg = ensure_readable_text("#FFFFFF", accent, min_ratio=4.5)
+    today_btn_bg = accent
+    today_btn_hover = shift_color(accent, -0.16 if not is_dark_color(accent) else -0.20)
+    today_btn_fg = ensure_readable_text("#FFFFFF", today_btn_bg, min_ratio=4.5)
+    month_title_fg = ensure_readable_text(text, calendar_bg, min_ratio=4.5)
+    month_title_hover = button
+
+    # Entrada de data no modo edição
+    entry_bg = bg
+    entry_fg = ensure_readable_text(text, entry_bg, min_ratio=4.5)
+    entry_border = border
+
+    # Cores semânticas distintas para Notas, Agendamentos, Tarefas e Atrasadas
+    # Mantêm identidade visual clara e leitura garantida tanto em temas claros quanto escuros/coloridos
+    def _chip_tokens(base_light: str, base_dark: str) -> Tuple[str, str, str, str, str]:
+        acc = base_dark if dark_panel else base_light
+        chip_bg = blend_colors(acc, cell_bg, 0.17 if not dark_panel else 0.28)
+        chip_hover = blend_colors(acc, cell_bg, 0.29 if not dark_panel else 0.42)
+        preferred_txt = shift_color(acc, 0.55) if dark_panel else shift_color(acc, -0.42)
+        chip_fg = ensure_readable_text(preferred_txt, chip_bg, min_ratio=4.5)
+        badge_fg = ensure_readable_text("#FFFFFF", acc, min_ratio=4.5)
+        return acc, chip_bg, chip_hover, chip_fg, badge_fg
+
+    note_accent, note_bg, note_hover, note_fg, note_badge_fg = _chip_tokens("#059669", "#10B981")
+    note_btn_hover = shift_color(note_accent, -0.16)
+    sched_accent, sched_bg, sched_hover, sched_fg, sched_badge_fg = _chip_tokens("#D97706", "#F59E0B")
+    task_accent, task_bg, task_hover, task_fg, task_badge_fg = _chip_tokens("#2563EB", "#3B82F6")
+    overdue_accent, overdue_bg, overdue_hover, overdue_fg, overdue_badge_fg = _chip_tokens("#DC2626", "#EF4444")
+    done_accent, done_bg, done_hover, done_fg, _ = _chip_tokens("#64748B", "#94A3B8")
+
+    # Indicador "+N mais"
+    more_bg = button
+    more_hover = accent
+    more_fg = ensure_readable_text(text, more_bg, min_ratio=4.5)
+
+    # Rodapé de legenda
+    legend_bg = blend_colors(menu, panel, 0.65)
+    legend_fg = ensure_readable_text(text, legend_bg, min_ratio=4.2)
+
+    return {
+        "is_dark": "1" if dark_panel else "0",
+        "bg": bg,
+        "calendar_bg": calendar_bg,
+        "calendar_border": calendar_border,
+        "header_bg": header_bg,
+        "header_text": header_text,
+        "weekend_header_fg": weekend_header_fg,
+        "cell_bg": cell_bg,
+        "cell_other_month_bg": cell_other_month_bg,
+        "cell_border": cell_border,
+        "cell_hover_bg": cell_hover_bg,
+        "cell_hover_border": cell_hover_border,
+        "day_number_fg": day_number_fg,
+        "day_other_month_fg": day_other_month_fg,
+        "muted_fg": muted_fg,
+        "today_bg": today_bg,
+        "today_hover_bg": today_hover_bg,
+        "today_border": today_border,
+        "today_badge_bg": today_badge_bg,
+        "today_badge_fg": today_badge_fg,
+        "selected_bg": selected_bg,
+        "selected_hover_bg": selected_hover_bg,
+        "selected_border": selected_border,
+        "selected_day_fg": selected_day_fg,
+        "nav_btn_bg": nav_btn_bg,
+        "nav_btn_hover": nav_btn_hover,
+        "nav_btn_fg": nav_btn_fg,
+        "nav_btn_hover_fg": nav_btn_hover_fg,
+        "today_btn_bg": today_btn_bg,
+        "today_btn_hover": today_btn_hover,
+        "today_btn_fg": today_btn_fg,
+        "month_title_fg": month_title_fg,
+        "month_title_hover": month_title_hover,
+        "entry_bg": entry_bg,
+        "entry_fg": entry_fg,
+        "entry_border": entry_border,
+        "accent": accent,
+        "note_accent": note_accent,
+        "note_btn_hover": note_btn_hover,
+        "note_bg": note_bg,
+        "note_hover": note_hover,
+        "note_fg": note_fg,
+        "note_badge_fg": note_badge_fg,
+        "schedule_accent": sched_accent,
+        "schedule_bg": sched_bg,
+        "schedule_hover": sched_hover,
+        "schedule_fg": sched_fg,
+        "schedule_badge_fg": sched_badge_fg,
+        "task_accent": task_accent,
+        "task_bg": task_bg,
+        "task_hover": task_hover,
+        "task_fg": task_fg,
+        "task_badge_fg": task_badge_fg,
+        "overdue_accent": overdue_accent,
+        "overdue_bg": overdue_bg,
+        "overdue_hover": overdue_hover,
+        "overdue_fg": overdue_fg,
+        "overdue_badge_fg": overdue_badge_fg,
+        "done_accent": done_accent,
+        "done_bg": done_bg,
+        "done_hover": done_hover,
+        "done_fg": done_fg,
+        "more_bg": more_bg,
+        "more_hover": more_hover,
+        "more_fg": more_fg,
+        "legend_bg": legend_bg,
+        "legend_fg": legend_fg,
+    }
 
 
 def get_theme_preset(theme_key: str) -> Dict[str, str]:
@@ -737,6 +940,15 @@ def apply_global_fonts_to_tree(
     menu_delta = int(clean["tamanho_fonte_menu"]) - 13
     ui_bold = (clean["estilo_fonte_geral"] == "bold")
 
+    # Fast-path: quando todas as fontes/tamanhos estão no padrão e não houve override prévio,
+    # apenas atualiza `CTkTextbox` (cursor/seleção) sem inspecionar/reconfigurar centenas de fontes.
+    is_default_fonts = (
+        ui_fam.lower() == "segoe ui"
+        and ui_delta == 0
+        and menu_delta == 0
+        and not ui_bold
+    )
+
     font_widgets = (
         ctk.CTkLabel,
         ctk.CTkButton,
@@ -763,35 +975,36 @@ def apply_global_fonts_to_tree(
                 continue
 
             if isinstance(w, font_widgets):
-                try:
-                    cur_font = w.cget("font")
-                except Exception:
-                    cur_font = None
+                if not is_default_fonts or hasattr(w, "_orig_font_spec"):
+                    try:
+                        cur_font = w.cget("font")
+                    except Exception:
+                        cur_font = None
 
-                if isinstance(cur_font, ctk.CTkFont):
-                    orig_spec = getattr(w, "_orig_font_spec", None)
-                    if orig_spec is None:
-                        orig_fam = str(cur_font.cget("family") or "Segoe UI")
-                        orig_sz = int(cur_font.cget("size") or 13)
-                        orig_wt = str(cur_font.cget("weight") or "normal")
-                        orig_spec = (orig_fam, orig_sz, orig_wt)
-                        try:
-                            w._orig_font_spec = orig_spec
-                        except Exception:
-                            pass
-                    orig_fam, orig_sz, orig_wt = orig_spec
-                    # Preserva fontes monoespaçadas explícitas (ex.: campos de código HEX)
-                    if orig_fam.lower() not in ("consolas", "courier new"):
-                        delta = menu_delta if isinstance(w, ctk.CTkButton) else ui_delta
-                        new_sz = max(9, min(32, orig_sz + delta))
-                        new_wt = "bold" if (orig_wt == "bold" or ui_bold) else "normal"
-                        cur_state = (
-                            str(cur_font.cget("family") or ""),
-                            int(cur_font.cget("size") or 0),
-                            str(cur_font.cget("weight") or "normal"),
-                        )
-                        if cur_state != (ui_fam, new_sz, new_wt):
-                            cur_font.configure(family=ui_fam, size=new_sz, weight=new_wt)
+                    if isinstance(cur_font, ctk.CTkFont):
+                        orig_spec = getattr(w, "_orig_font_spec", None)
+                        if orig_spec is None:
+                            orig_fam = str(cur_font.cget("family") or "Segoe UI")
+                            orig_sz = int(cur_font.cget("size") or 13)
+                            orig_wt = str(cur_font.cget("weight") or "normal")
+                            orig_spec = (orig_fam, orig_sz, orig_wt)
+                            try:
+                                w._orig_font_spec = orig_spec
+                            except Exception:
+                                pass
+                        orig_fam, orig_sz, orig_wt = orig_spec
+                        # Preserva fontes monoespaçadas explícitas (ex.: campos de código HEX)
+                        if orig_fam.lower() not in ("consolas", "courier new"):
+                            delta = menu_delta if isinstance(w, ctk.CTkButton) else ui_delta
+                            new_sz = max(9, min(32, orig_sz + delta))
+                            new_wt = "bold" if (orig_wt == "bold" or ui_bold) else "normal"
+                            cur_state = (
+                                str(cur_font.cget("family") or ""),
+                                int(cur_font.cget("size") or 0),
+                                str(cur_font.cget("weight") or "normal"),
+                            )
+                            if cur_state != (ui_fam, new_sz, new_wt):
+                                cur_font.configure(family=ui_fam, size=new_sz, weight=new_wt)
 
             for child in w.winfo_children():
                 stack.append(child)

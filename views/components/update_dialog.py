@@ -1,5 +1,5 @@
 """
-Diálogo moderno para notificar e realizar a atualização de versão do DailyNotes.
+Diálogo moderno para notificar e realizar a atualização de versão do Anotações Inteligente.
 Garante que o banco de dados do usuário (diario.db) permaneça 100% intacto.
 """
 
@@ -30,7 +30,7 @@ class UpdateAvailableDialog(ctk.CTkToplevel):
         self.download_thread: Optional[threading.Thread] = None
         self.cancel_event = threading.Event()
 
-        self.title("Nova Versão Disponível - DailyNotes")
+        self.title(f"Nova Versão Disponível - {config.APP_NAME}")
         self.resizable(True, True)
         self.minsize(540, 480)
         self.transient(parent)
@@ -77,7 +77,7 @@ class UpdateAvailableDialog(ctk.CTkToplevel):
         lbl_vers.pack(side="right")
 
         # Título
-        rel_name = self.update_info.get("release_name") or f"DailyNotes v{new_ver}"
+        rel_name = self.update_info.get("release_name") or f"{config.APP_NAME} v{new_ver}"
         lbl_title = ctk.CTkLabel(
             self.container,
             text=f"Deseja atualizar para a versão {new_ver}?",

@@ -20,7 +20,7 @@ import config
 logger = logging.getLogger(__name__)
 
 APP_USER_MODEL_ID = "DailyNotes.DiarioAnotacoes"
-APP_DISPLAY_NAME = "DailyNotes - Diário de Anotações"
+APP_DISPLAY_NAME = "Anotações Inteligente"
 PROTOCOL_SCHEME = "dailynotes"
 
 

@@ -1,5 +1,5 @@
 """
-Tela Central de Configurações do Diário de Anotações Inteligente.
+Tela Central de Configurações do Anotações Inteligente.
 
 Organizada em 6 categorias intuitivas com separadores:
   PERSONALIZAÇÃO:
@@ -22,7 +22,7 @@ Controles de ação:
 import os
 import tkinter as tk
 from tkinter import colorchooser, filedialog
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import customtkinter as ctk
 
@@ -137,19 +137,33 @@ class SettingsView(ctk.CTkFrame):
         # Referências de widgets por categoria
         self._cat_buttons: Dict[str, ctk.CTkButton] = {}
         self._section_frames: Dict[str, ctk.CTkFrame] = {}
+        self._built_sections: Set[str] = set()
         self._theme_cards: Dict[str, ctk.CTkFrame] = {}
         self._color_entries: Dict[str, ctk.CTkEntry] = {}
         self._color_swatches: Dict[str, ctk.CTkButton] = {}
         self._preview_avatar_img: Optional[ctk.CTkImage] = None
         self._profile_avatar_img: Optional[ctk.CTkImage] = None
-        self._system_fonts: List[str] = get_system_font_families(self)
+        self._system_fonts: Optional[List[str]] = None
 
         self.backup_panel: Optional[BackupView] = None
         self.dictionary_panel: Optional[BackupView] = None
 
         self._build_ui()
-        self._sync_controls_from_draft()
         self.select_section(self.active_section)
+
+    def _get_system_fonts(self) -> List[str]:
+        """Carrega a lista de fontes do Windows sob demanda (somente na aba Fontes)."""
+        if self._system_fonts is None:
+            self._system_fonts = get_system_font_families(self)
+        return self._system_fonts
+
+    def on_view_activated(self, section: Optional[str] = None, **_kwargs):
+        """Chamado ao reexibir a tela em cache (sem reconstruir widgets)."""
+        target = section if (section and section in self._section_frames) else self.active_section
+        if target != self.active_section or target not in self._built_sections:
+            self.select_section(target)
+        elif target == "backup" and self.backup_panel is not None:
+            self.backup_panel.refresh_auto_backup_status()
 
     # =========================================================================
     # Retrocompatibilidade direta com BackupView (usada por timers e testes)
@@ -157,13 +171,16 @@ class SettingsView(ctk.CTkFrame):
 
     @property
     def entry_auto_date(self):
+        self._ensure_section_built("backup")
         return self.backup_panel.entry_auto_date if self.backup_panel is not None else None
 
     @property
     def entry_auto_time(self):
+        self._ensure_section_built("backup")
         return self.backup_panel.entry_auto_time if self.backup_panel is not None else None
 
     def _handle_save_auto_backup_settings(self):
+        self._ensure_section_built("backup")
         if self.backup_panel is not None:
             return self.backup_panel._handle_save_auto_backup_settings()
         return None
@@ -284,16 +301,31 @@ class SettingsView(ctk.CTkFrame):
         # Painel de Pré-visualização Instantânea (exibido nas 4 categorias de Personalização)
         self._build_live_preview_card()
 
-        # Constrói os 6 containers de categorias
-        self._build_section_appearance()
-        self._build_section_colors()
-        self._build_section_fonts()
-        self._build_section_profile()
-        self._build_section_backup()
-        self._build_section_other()
+        # Cria os 6 containers vazios das categorias (conteúdo populado sob demanda via lazy loading)
+        for key, _label, _grp in self.CATEGORIES:
+            self._section_frames[key] = ctk.CTkFrame(self.right_scroll, fg_color="transparent")
 
         # 3. Barra inferior fixa com botões de ação
         self._build_footer_bar()
+
+    def _ensure_section_built(self, section_key: str):
+        """Constrói os widgets de uma categoria somente na primeira vez em que ela é exibida."""
+        if section_key in self._built_sections:
+            return
+        self._built_sections.add(section_key)
+        builders = {
+            "appearance": self._build_section_appearance,
+            "colors": self._build_section_colors,
+            "fonts": self._build_section_fonts,
+            "profile": self._build_section_profile,
+            "backup": self._build_section_backup,
+            "other": self._build_section_other,
+        }
+        builder = builders.get(section_key)
+        if builder is not None:
+            builder()
+            if section_key in ("appearance", "colors", "fonts", "profile"):
+                self._sync_controls_from_draft()
 
     def _build_category_menu(self):
         # Grupo 1: Personalização
@@ -585,8 +617,7 @@ class SettingsView(ctk.CTkFrame):
     # =========================================================================
 
     def _build_section_appearance(self):
-        frame = ctk.CTkFrame(self.right_scroll, fg_color="transparent")
-        self._section_frames["appearance"] = frame
+        frame = self._section_frames["appearance"]
 
         card = ctk.CTkFrame(
             frame,
@@ -653,19 +684,21 @@ class SettingsView(ctk.CTkFrame):
             tcard.grid(row=r, column=c, sticky="nsew", padx=5, pady=5)
             self._theme_cards[key] = tcard
 
-            # Mini barra de amostras da paleta (fundo, menu, painel, botão, destaque)
+            # Mini barra de amostras da paleta (tk.Frame leve para evitar 55 Canvas CustomTkinter extras)
             swatch_row = ctk.CTkFrame(tcard, fg_color="transparent")
             swatch_row.pack(fill="x", padx=10, pady=(10, 6))
             for col_key in ("cor_fundo", "cor_menu", "cor_painel", "cor_botao", "cor_destaque"):
-                sw = ctk.CTkFrame(
+                sw = tk.Frame(
                     swatch_row,
                     width=24,
                     height=18,
-                    corner_radius=4,
-                    fg_color=meta[col_key],
-                    border_width=1,
-                    border_color=meta["cor_borda"],
+                    bg=meta[col_key],
+                    highlightthickness=1,
+                    highlightbackground=meta["cor_borda"],
+                    bd=0,
+                    cursor="hand2",
                 )
+                sw.pack_propagate(False)
                 sw.pack(side="left", padx=2)
                 sw.bind("<Button-1>", lambda _e, k=key: self.select_theme(k))
 
@@ -702,8 +735,7 @@ class SettingsView(ctk.CTkFrame):
     # =========================================================================
 
     def _build_section_colors(self):
-        frame = ctk.CTkFrame(self.right_scroll, fg_color="transparent")
-        self._section_frames["colors"] = frame
+        frame = self._section_frames["colors"]
 
         card = ctk.CTkFrame(
             frame,
@@ -866,8 +898,8 @@ class SettingsView(ctk.CTkFrame):
     # =========================================================================
 
     def _build_section_fonts(self):
-        frame = ctk.CTkFrame(self.right_scroll, fg_color="transparent")
-        self._section_frames["fonts"] = frame
+        frame = self._section_frames["fonts"]
+        sys_fonts = self._get_system_fonts()
 
         card = ctk.CTkFrame(
             frame,
@@ -887,7 +919,7 @@ class SettingsView(ctk.CTkFrame):
 
         ctk.CTkLabel(
             card,
-            text=f"Selecione entre as {len(self._system_fonts)} fontes instaladas no Windows. As alterações podem ser pré-visualizadas acima e aplicadas imediatamente com o botão 'Aplicar'.",
+            text=f"Selecione entre as {len(sys_fonts)} fontes instaladas no Windows. As alterações podem ser pré-visualizadas acima e aplicadas imediatamente com o botão 'Aplicar'.",
             font=get_ui_font(size_delta=-1),
             text_color=config.COLORS["text_muted"],
             wraplength=720,
@@ -938,7 +970,7 @@ class SettingsView(ctk.CTkFrame):
         ctk.CTkLabel(ui_row, text="Família:", font=get_ui_font(size_delta=-1), text_color=config.COLORS["text_dark"]).pack(side="left", padx=(0, 6))
         self.combo_ui_font = ctk.CTkComboBox(
             ui_row,
-            values=self._system_fonts,
+            values=sys_fonts,
             width=220,
             height=32,
             corner_radius=8,
@@ -992,7 +1024,7 @@ class SettingsView(ctk.CTkFrame):
         ctk.CTkLabel(note_row, text="Família:", font=get_ui_font(size_delta=-1), text_color=config.COLORS["text_dark"]).pack(side="left", padx=(0, 6))
         self.combo_note_font = ctk.CTkComboBox(
             note_row,
-            values=self._system_fonts,
+            values=sys_fonts,
             width=220,
             height=32,
             corner_radius=8,
@@ -1061,11 +1093,12 @@ class SettingsView(ctk.CTkFrame):
         ).pack(side="left")
 
     def _filter_font_combos(self):
+        sys_fonts = self._get_system_fonts()
         query = self.entry_font_filter.get().strip().lower()
         filtered = (
-            [f for f in self._system_fonts if query in f.lower()]
+            [f for f in sys_fonts if query in f.lower()]
             if query
-            else list(self._system_fonts)
+            else list(sys_fonts)
         )
         if not filtered:
             filtered = ["Segoe UI"]
@@ -1107,8 +1140,7 @@ class SettingsView(ctk.CTkFrame):
     # =========================================================================
 
     def _build_section_profile(self):
-        frame = ctk.CTkFrame(self.right_scroll, fg_color="transparent")
-        self._section_frames["profile"] = frame
+        frame = self._section_frames["profile"]
 
         card = ctk.CTkFrame(
             frame,
@@ -1231,6 +1263,8 @@ class SettingsView(ctk.CTkFrame):
         self._update_live_preview()
 
     def _sync_profile_preview(self):
+        if not hasattr(self, "lbl_profile_preview"):
+            return
         photo_path = self.draft_settings.get("foto_perfil", "")
         accent = self.draft_settings.get("cor_destaque", "#2563EB")
         avatar_img, from_photo = load_profile_avatar_ctk_image(
@@ -1266,8 +1300,7 @@ class SettingsView(ctk.CTkFrame):
     # =========================================================================
 
     def _build_section_backup(self):
-        frame = ctk.CTkFrame(self.right_scroll, fg_color="transparent")
-        self._section_frames["backup"] = frame
+        frame = self._section_frames["backup"]
 
         self.backup_panel = BackupView(
             frame,
@@ -1286,8 +1319,7 @@ class SettingsView(ctk.CTkFrame):
     # =========================================================================
 
     def _build_section_other(self):
-        frame = ctk.CTkFrame(self.right_scroll, fg_color="transparent")
-        self._section_frames["other"] = frame
+        frame = self._section_frames["other"]
 
         # Dicionário Personalizado do Corretor Ortográfico (reutiliza BackupView)
         self.dictionary_panel = BackupView(
@@ -1334,7 +1366,7 @@ class SettingsView(ctk.CTkFrame):
         shortcuts_specs = [
             ("🔑 Alterar Minha Senha", self.on_open_change_password),
             ("🪪 Cadastrar / Gerenciar CPF", self.on_open_register_cpf),
-            ("⌨️ Atalhos do Sistema", self.on_open_shortcuts),
+            ("⌨ Atalhos do Sistema", self.on_open_shortcuts),
             ("✨ Novidades da Versão", self.on_open_whats_new),
             ("🔄 Verificar Atualizações", self.on_check_updates),
         ]
@@ -1464,6 +1496,7 @@ class SettingsView(ctk.CTkFrame):
         if section_key not in self._section_frames:
             section_key = "appearance"
         self.active_section = section_key
+        self._ensure_section_built(section_key)
 
         # Destaca categoria ativa no menu lateral
         for k, btn in self._cat_buttons.items():
@@ -1529,11 +1562,12 @@ class SettingsView(ctk.CTkFrame):
 
             self._check_contrast_hint()
 
-            # Atualiza seletores de fonte
+            # Atualiza seletores de fonte (se a seção já estiver construída)
             if hasattr(self, "combo_ui_font"):
-                if d["fonte_geral"] not in self._system_fonts:
-                    self._system_fonts.insert(0, d["fonte_geral"])
-                    self.combo_ui_font.configure(values=self._system_fonts)
+                sys_fonts = self._get_system_fonts()
+                if d["fonte_geral"] not in sys_fonts:
+                    sys_fonts.insert(0, d["fonte_geral"])
+                    self.combo_ui_font.configure(values=sys_fonts)
                 self.combo_ui_font.set(d["fonte_geral"])
             if hasattr(self, "combo_ui_size"):
                 self.combo_ui_size.set(str(d["tamanho_fonte"]))
@@ -1541,9 +1575,10 @@ class SettingsView(ctk.CTkFrame):
                 self.seg_ui_style.set("Negrito" if d["estilo_fonte_geral"] == "bold" else "Normal")
 
             if hasattr(self, "combo_note_font"):
-                if d["fonte_anotacao"] not in self._system_fonts:
-                    self._system_fonts.insert(0, d["fonte_anotacao"])
-                    self.combo_note_font.configure(values=self._system_fonts)
+                sys_fonts = self._get_system_fonts()
+                if d["fonte_anotacao"] not in sys_fonts:
+                    sys_fonts.insert(0, d["fonte_anotacao"])
+                    self.combo_note_font.configure(values=sys_fonts)
                 self.combo_note_font.set(d["fonte_anotacao"])
             if hasattr(self, "combo_note_size"):
                 self.combo_note_size.set(str(d["tamanho_fonte_anotacao"]))

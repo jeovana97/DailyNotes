@@ -1,4 +1,4 @@
-# Controle Centralizado de Versão e Atualizações do DailyNotes
+# Controle Centralizado de Versão e Atualizações do Anotações Inteligente
 # Padrão SemVer (Semantic Versioning): MAJOR.MINOR.PATCH
 
 import os
@@ -47,8 +47,8 @@ def read_changelog_text() -> str:
     return ""
 
 
-APP_NAME = "Diário de Anotações Inteligente"
-APP_SHORT_NAME = "Diário de Anotações"
+APP_NAME = "Anotações Inteligente"
+APP_SHORT_NAME = "Anotações Inteligente"
 APP_VERSION = read_version_file()
 APP_AUTHOR = "DAILYNotes"
 

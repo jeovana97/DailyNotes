@@ -1103,7 +1103,7 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
                 )
             else:
                 temp_file = os.path.join(tempfile.gettempdir(), f"nota_{self.date_br.replace('/', '_')}.txt")
-                header = f"DIÁRIO DE ANOTAÇÕES - {self.date_br}\n" + ("=" * 50) + "\n\n"
+                header = f"ANOTAÇÕES INTELIGENTE - {self.date_br}\n" + ("=" * 50) + "\n\n"
             with open(temp_file, "w", encoding="utf-8") as f:
                 f.write(header + content)
             if os.name == "nt":
@@ -1430,6 +1430,38 @@ class DiaryNoteReaderDialog(ctk.CTkToplevel):
         if not self._confirm_can_close():
             return
         self.destroy()
+
+    def refresh_theme(self):
+        """Atualiza imediatamente cores, bordas, fontes e tags do leitor quando o tema muda."""
+        if not self.winfo_exists():
+            return
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+            if hasattr(self, "header_card") and self.header_card.winfo_exists():
+                self.header_card.configure(
+                    fg_color=config.COLORS["card_dark"],
+                    border_color=config.COLORS["border_dark"],
+                )
+            if hasattr(self, "lbl_date_title") and self.lbl_date_title.winfo_exists():
+                self.lbl_date_title.configure(text_color=config.COLORS["text_dark"])
+            if hasattr(self, "lbl_mode_badge") and self.lbl_mode_badge.winfo_exists():
+                self.lbl_mode_badge.configure(
+                    fg_color=config.COLORS["card_dark_alt"],
+                    text_color=config.COLORS["text_dark"],
+                )
+            if hasattr(self, "text_card") and self.text_card.winfo_exists():
+                self.text_card.configure(
+                    fg_color=config.COLORS["card_dark"],
+                    border_color=config.COLORS["border_dark"],
+                )
+            if hasattr(self, "txt_content") and self.txt_content.winfo_exists():
+                self.txt_content.configure(text_color=config.COLORS["text_dark"])
+                configure_syntax_tags(self.txt_content._textbox, force=True)
+            if hasattr(self, "image_manager"):
+                self.image_manager.apply_theme()
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass
 
 
 class FolderNoteReaderDialog(DiaryNoteReaderDialog):

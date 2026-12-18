@@ -422,7 +422,7 @@ class LoginView(ctk.CTkFrame):
 
         self.lbl_reg_sub = ctk.CTkLabel(
             self.center_card,
-            text="Preencha os dados abaixo para criar sua conta no DailyNotes",
+            text=f"Preencha os dados abaixo para criar sua conta no {config.APP_NAME}",
             font=ctk.CTkFont(size=12),
             text_color=config.COLORS["text_muted"],
             justify="center",

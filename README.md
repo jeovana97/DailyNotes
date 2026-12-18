@@ -1,8 +1,8 @@
-# Diário de Anotações Inteligente (DailyNotes) 📓
+# Anotações Inteligente 📓
 
-**Versão atual:** `1.11.0`
+**Versão atual:** `1.12.0`
 
-O **Diário de Anotações Inteligente (DailyNotes)** é um sistema desktop completo para Windows, desenvolvido em **Python** e **CustomTkinter**, projetado para centralizar, organizar e consultar tanto **anotações diárias por data** quanto **notas técnicas/permanentes organizadas em pastas e subpastas**.
+O **Anotações Inteligente** é um sistema desktop completo para Windows, desenvolvido em **Python** e **CustomTkinter**, projetado para centralizar, organizar e consultar tanto **anotações diárias por data** quanto **notas técnicas/permanentes organizadas em pastas e subpastas**.
 
 Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rápida, segura e indexada, oferecendo pesquisa instantânea insensível a maiúsculas e acentuação, corretor ortográfico nativo do Windows com dicionário gerenciável, backup automático agendado e assistente de instalação próprio para Windows.
 
@@ -33,7 +33,7 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 
 ### 2. 🗂️ Notas & Pastas (Notas sem Vínculo com Datas)
 - **Organização Livre por Assunto:** Ideal para guardar scripts SQL, senhas, leiautes XML, procedimentos, links úteis e anotações de referência permanente.
-- **Pastas e Subpastas Ilimitadas:** Crie pastas principais e subpastas aninhadas, renomeie, mova (preservando a hierarquia e identificando cada pasta pelo seu ID, inclusive quando houver nomes iguais em diferentes níveis) ou exclua pastas facilmente.
+- **Pastas e Subpastas Ilimitadas com "Ignorar na Pesquisa":** Crie pastas principais e subpastas aninhadas, renomeie, mova (preservando a hierarquia e identificando cada pasta pelo seu ID, inclusive quando houver nomes iguais em diferentes níveis) ou exclua pastas facilmente. Pelo menu de contexto (botão direito / `⋯`), ative ou desative **"Ignorar na Pesquisa"** por pasta (com identificação visual `🚫`, escolha de aplicar somente à pasta ou também às subpastas, e preservação em backup/restauração) para desconsiderar suas notas na Pesquisa Avançada sem bloquear o acesso normal.
 - **Formatação Rica, Cores XML/SQL, Conversão de Caixa e Atalhos:** Barra de ferramentas integrada com seletores de **Fonte** e **Tamanho**, botões **Negrito (`B`)**, **Itálico (`I`)**, **Sublinhado (`U`)**, **Riscado (`S`)**, **🔠 MAIÚSCULO**, **🔡 minúsculo**, **</> XML (Cor)**, **🗄️ SQL (Cor)** e **🎨 Limpar Cor**, atalhos **`Ctrl+F`** (pesquisa rápida na nota), **`F5`** (data/hora) e **`Ctrl+Space`** (lista de sugestões ortográficas), histórico unificado de **Desfazer (`Ctrl+Z`) / Refazer (`Ctrl+Y`)** e detecção automática de cores ao abrir notas com XML ou SQL.
 - **Importação Direta para Pastas:** Botão **📥 Importar** para importar arquivos `.txt`, `.doc`, `.docx`, `.sql`, `.xml` e `.bat` com qualquer nome (sem precisar de formato de data), perguntando em qual pasta deseja colocar a nota ou permitindo criar uma nova pasta na hora.
 - **Mover Nota de Pasta:** Mova qualquer nota entre pastas pelo seletor no topo do editor, pelo botão **📂 Mover** ou pelo menu de opções (`⋯` / clique direito na nota).
@@ -54,12 +54,12 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
   - Caso deseje alterar a anotação, basta clicar em **✏️ Editar Nota** na própria janela ou abrir diretamente no **Diário do Dia** / em **Notas & Pastas**.
 - **Exportação para Excel (CSV):** Exporte a lista de resultados filtrados para um arquivo `.csv` (UTF-8 com BOM), incluindo a origem (`Diário` ou `Pasta e Arquivos`) e o caminho/título.
 
-### 5. 📅 Histórico & Calendário
-- **Calendário Mensal Interativo:** Destaca visualmente todos os dias do mês que possuem anotações registradas.
-- **Navegação Direta por Data:** Clique no cabeçalho do mês/ano no calendário para digitar qualquer data (`DD/MM/AAAA`, `MM/AAAA` ou ano) e ir diretamente ao período desejado.
-- **Leitura Protegida:** Clicar em **📖 Abrir** em qualquer dia listado abre a janela dedicada em modo **🔒 Somente Leitura**, contando com o botão **✏️ Editar Nota** caso queira editar sem perder a navegação do calendário.
+### 5. 📅 Histórico & Calendário Unificado
+- **Visão Centralizada da Rotina (Notas, Agendamentos e Tarefas):** Exibe simultaneamente no calendário mensal as **Notas do Diário**, os **Agendamentos** e as **Tarefas** em suas respectivas datas, com diferenciação visual clara por tipo, filtros rápidos (*Todos*, *Notas*, *Agendamentos*, *Tarefas*), destaque do dia atual e modal completo para datas com muitos registros.
+- **Abertura Direta e Atualização Automática:** Clique em uma nota para abrir a anotação, em uma tarefa para abrir seus detalhes/histórico/andamento ou em um agendamento para visualizar/editar, com sincronização automática do calendário após qualquer criação, edição, conclusão ou exclusão.
+- **Navegação Direta por Data e Integração Total com os 11 Temas:** Clique no cabeçalho do mês/ano para digitar qualquer data (`DD/MM/AAAA`, `MM/AAAA` ou ano) e acompanhe a atualização imediata de todas as cores, bordas, textos, seleções e diálogos conforme o tema ou personalização escolhida.
 
-### 6. 📥 Importar Arquivos (`.txt`, `.doc`, `.docx`, `.sql`, `.xml`, `.bat`)
+### 6. 📥 Importar (`.txt`, `.doc`, `.docx`, `.sql`, `.xml`, `.bat`)
 - **Suporte Multi-formato sem Exigir Data no Nome:** Importa um ou vários arquivos (ou uma pasta inteira do computador) nos formatos **`.txt`**, **`.doc`**, **`.docx`** (OOXML, OLE2, RTF, Word XML, HTML/MHTML), **`.sql`**, **`.xml`** e **`.bat`**, usando o nome do arquivo como título da nota e detectando automaticamente formato e codificação (`UTF-8`, `ANSI/Windows-1252`, `ISO-8859-1`).
 - **Escolha ou Criação de Pasta na Hora:** Ao iniciar a importação, o sistema pergunta em qual pasta deseja colocar a(s) nota(s) ou permite **criar uma nova pasta/subpasta** imediatamente na mesma janela.
 - **Tratamento de Conflitos:** Escolha entre **Ignorar**, **Substituir** ou **Mesclar (Anexar)** caso já exista uma nota com o mesmo nome na pasta escolhida.
@@ -82,7 +82,7 @@ Substitui dezenas de arquivos `.txt` soltos por uma base de dados **SQLite** rá
 - **🔤 Outras Configurações e Dicionário Ortográfico:** Gerencie palavras personalizadas do corretor ortográfico (adicionar/remover) e acesse rapidamente opções de conta, CPF, senha, atalhos e atualizações.
 
 ### 8. ⌨️ Atalhos do Sistema, Novidades e Controle de Usuários
-- **⌨️ Atalhos do Sistema:** Botão dedicado acima de **✨ Novidades** na barra lateral que abre uma janela centralizada e pesquisável listando todos os atalhos de teclado implementados no aplicativo.
+- **⌨ Atalhos do Sistema e Menu Lateral Inteligente:** Botão dedicado acima de **✨ Novidades** na barra lateral que abre uma janela centralizada e pesquisável listando todos os atalhos de teclado implementados no aplicativo. O estado recolhido/expandido do menu lateral é salvo automaticamente por usuário no SQLite, e a navegação entre todas as telas utiliza cache inteligente com preservação de estado (inclusive textos não salvos) para transições instantâneas.
 - **✨ Novidades Offline:** Botão dedicado na barra lateral para consultar o histórico completo de novidades e melhorias de cada versão diretamente no aplicativo, sem necessidade de internet.
 - **Gerenciamento de Usuários (Admin), Login Memorizado e Recuperação de Senha por CPF:** Cadastro de usuários com **CPF obrigatório apenas para Administradores** (opcional para usuários comuns, com máscara `000.000.000-00` e validação dos dígitos verificadores), ativação/desativação de contas, redefinição de senhas (criptografia **Argon2id**), fluxo **Esqueci minha senha** na tela de login validando o CPF cadastrado (armazenamento seguro por hash, proteção anti-enumeração e bloqueio progressivo contra tentativas repetidas), opção **Salvar usuário e senha** com proteção nativa **Windows DPAPI** e troca rápida de usuário sem sair da sessão.
 

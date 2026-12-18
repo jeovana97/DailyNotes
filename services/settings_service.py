@@ -51,6 +51,7 @@ class AppSettings:
     estilo_fonte_anotacao: str = DEFAULT_VISUAL_SETTINGS["estilo_fonte_anotacao"]
     tamanho_fonte_menu: int = DEFAULT_VISUAL_SETTINGS["tamanho_fonte_menu"]
     foto_perfil: str = ""
+    menu_recolhido: bool = False
     data_alteracao: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
@@ -73,6 +74,7 @@ class AppSettings:
             "estilo_fonte_anotacao": self.estilo_fonte_anotacao,
             "tamanho_fonte_menu": self.tamanho_fonte_menu,
             "foto_perfil": self.foto_perfil,
+            "menu_recolhido": bool(self.menu_recolhido),
             "data_alteracao": self.data_alteracao,
         }
 
@@ -98,6 +100,7 @@ class AppSettings:
             estilo_fonte_anotacao=clean["estilo_fonte_anotacao"],
             tamanho_fonte_menu=clean["tamanho_fonte_menu"],
             foto_perfil=clean["foto_perfil"],
+            menu_recolhido=bool(data.get("menu_recolhido", False)),
             data_alteracao=str(data.get("data_alteracao") or ""),
         )
 
@@ -115,6 +118,14 @@ class SettingsService:
             try:
                 with conn:
                     conn.execute(CREATE_CONFIGURACOES_TABLE)
+                    existing_cols = {
+                        row["name"].upper()
+                        for row in conn.execute("PRAGMA table_info(CONFIGURACOES)").fetchall()
+                    }
+                    if "MENU_RECOLHIDO" not in existing_cols:
+                        conn.execute(
+                            "ALTER TABLE CONFIGURACOES ADD COLUMN MENU_RECOLHIDO INTEGER NOT NULL DEFAULT 0"
+                        )
                     for stmt in CREATE_CONFIGURACOES_INDEXES.strip().split(";"):
                         s = stmt.strip()
                         if s:
@@ -163,6 +174,7 @@ class SettingsService:
                 "TAMANHO_FONTE_MENU", DEFAULT_VISUAL_SETTINGS["tamanho_fonte_menu"]
             ),
             "foto_perfil": _val("FOTO_PERFIL", ""),
+            "menu_recolhido": bool(int(_val("MENU_RECOLHIDO", 0) or 0)),
             "data_alteracao": _val("DATA_ALTERACAO", ""),
         }
         return AppSettings.from_dict(raw)
@@ -236,11 +248,25 @@ class SettingsService:
 
         now_ts = get_current_timestamp()
         appearance = resolve_appearance_mode(clean)
+        has_explicit_sidebar = (
+            "menu_recolhido" in settings_data and settings_data["menu_recolhido"] is not None
+        )
+        sidebar_val = 1 if (has_explicit_sidebar and bool(settings_data["menu_recolhido"])) else 0
 
         try:
             conn = get_connection(self.db_path)
             try:
                 with conn:
+                    # Quando `menu_recolhido` não é informado no dicionário (ex.: tela de Configurações
+                    # salvando apenas aparência/fontes/foto), preserva a preferência atual do usuário.
+                    if not has_explicit_sidebar:
+                        cur_row = conn.execute(
+                            "SELECT MENU_RECOLHIDO FROM CONFIGURACOES WHERE USER_ID = ?",
+                            (int(user_id),),
+                        ).fetchone()
+                        if cur_row is not None and cur_row["MENU_RECOLHIDO"] is not None:
+                            sidebar_val = 1 if int(cur_row["MENU_RECOLHIDO"]) else 0
+
                     conn.execute(
                         """
                         INSERT INTO CONFIGURACOES (
@@ -248,9 +274,9 @@ class SettingsService:
                             COR_TEXTO, COR_DESTAQUE, COR_BORDA,
                             FONTE_GERAL, TAMANHO_FONTE, ESTILO_FONTE_GERAL,
                             FONTE_ANOTACAO, TAMANHO_FONTE_ANOTACAO, ESTILO_FONTE_ANOTACAO,
-                            TAMANHO_FONTE_MENU, FOTO_PERFIL, DATA_ALTERACAO
+                            TAMANHO_FONTE_MENU, FOTO_PERFIL, MENU_RECOLHIDO, DATA_ALTERACAO
                         )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(USER_ID) DO UPDATE SET
                             TEMA = excluded.TEMA,
                             COR_FUNDO = excluded.COR_FUNDO,
@@ -268,6 +294,7 @@ class SettingsService:
                             ESTILO_FONTE_ANOTACAO = excluded.ESTILO_FONTE_ANOTACAO,
                             TAMANHO_FONTE_MENU = excluded.TAMANHO_FONTE_MENU,
                             FOTO_PERFIL = excluded.FOTO_PERFIL,
+                            MENU_RECOLHIDO = excluded.MENU_RECOLHIDO,
                             DATA_ALTERACAO = excluded.DATA_ALTERACAO
                         """,
                         (
@@ -288,6 +315,7 @@ class SettingsService:
                             clean["estilo_fonte_anotacao"],
                             int(clean["tamanho_fonte_menu"]),
                             clean["foto_perfil"],
+                            sidebar_val,
                             now_ts,
                         ),
                     )
@@ -338,6 +366,42 @@ class SettingsService:
                 current[k] = v
         ok, _msg, saved = self.save_settings(user_id, current, validate_photo=False)
         return saved if ok else None
+
+    def save_sidebar_collapsed(
+        self,
+        user_id: int,
+        collapsed: bool,
+        fallback_theme_preference: Optional[str] = None,
+    ) -> bool:
+        """
+        Persiste imediatamente o estado de recolhimento do menu lateral para `user_id`
+        na tabela CONFIGURACOES (sem duplicar registros e preservando todas as demais preferências).
+        """
+        val = 1 if bool(collapsed) else 0
+        now_ts = get_current_timestamp()
+        try:
+            conn = get_connection(self.db_path)
+            try:
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE CONFIGURACOES SET MENU_RECOLHIDO = ?, DATA_ALTERACAO = ? WHERE USER_ID = ?",
+                        (val, now_ts, int(user_id)),
+                    )
+                    if cur.rowcount > 0:
+                        return True
+            finally:
+                conn.close()
+
+            # Usuário ainda não tinha linha em CONFIGURACOES: cria registro único com o estado atual
+            base = self.get_settings(
+                user_id, fallback_theme_preference=fallback_theme_preference
+            ).to_dict()
+            base["menu_recolhido"] = bool(collapsed)
+            ok, _msg, _saved = self.save_settings(user_id, base, validate_photo=False)
+            return ok
+        except Exception as e:
+            logger.error("Erro ao salvar estado do menu lateral do usuário %s: %s", user_id, e)
+            return False
 
     def count_records_for_user(self, user_id: int) -> int:
         """Retorna quantos registros existem em CONFIGURACOES para `user_id` (sempre 0 ou 1)."""

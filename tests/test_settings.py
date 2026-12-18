@@ -397,6 +397,98 @@ class TestSettingsAndPersonalization(unittest.TestCase):
         restored_entry = self.diary_service.get_entry_by_date(self.admin.id, "2026-12-10")
         self.assertEqual(restored_entry.content, "Diário antes do backup.")
 
+    def test_05_sidebar_collapsed_persistence_per_user_and_restart(self):
+        """
+        Valida a persistência individual por usuário do estado recolhido/expandido do menu lateral:
+        - Recolher e expandir salvam automaticamente na tabela CONFIGURACOES (sem duplicação)
+        - Salvar temas ou restaurar padrão visual preserva a preferência do menu lateral
+        - Reiniciar o aplicativo restaura o estado diretamente na inicialização (sem abrir expandido)
+        - Usuários diferentes mantêm preferências independentes.
+        """
+        user_b, msg_b = self.auth_service.create_user(
+            creator=self.admin,
+            username="usuario_b",
+            full_name="Usuário B",
+            password="UserB@1234",
+            role="user",
+        )
+        self.assertIsNotNone(user_b, msg_b)
+
+        # 1. Sessão inicial do admin: começa expandido -> recolhe -> salva automaticamente
+        app1 = MainWindow(db_path=self.db_path)
+        try:
+            app1.withdraw()
+            app1._on_login_success(self.admin)
+            app1.update()
+
+            self.assertFalse(app1.sidebar_collapsed)
+            self.assertEqual(int(app1.sidebar.cget("width")), 240)
+
+            app1._toggle_sidebar()
+            app1.update()
+            self.assertTrue(app1.sidebar_collapsed)
+            self.assertEqual(int(app1.sidebar.cget("width")), 76)
+            self.assertEqual(self.settings_service.count_records_for_user(self.admin.id), 1)
+            self.assertTrue(self.settings_service.get_settings(self.admin.id).menu_recolhido)
+
+            # Alterar tema ou restaurar padrão visual não deve perder o recolhimento do menu
+            ok_theme, _, _ = self.settings_service.save_settings(
+                self.admin.id, {"tema": "azul"}
+            )
+            self.assertTrue(ok_theme)
+            self.assertTrue(self.settings_service.get_settings(self.admin.id).menu_recolhido)
+
+            ok_reset, _, _ = self.settings_service.reset_to_defaults(self.admin.id)
+            self.assertTrue(ok_reset)
+            self.assertTrue(self.settings_service.get_settings(self.admin.id).menu_recolhido)
+        finally:
+            app1.destroy()
+
+        # 2. Reinicia o aplicativo: deve abrir já recolhido para o admin desde a inicialização
+        app2 = MainWindow(db_path=self.db_path)
+        try:
+            app2.withdraw()
+            self.assertTrue(app2.sidebar_collapsed)
+            app2._on_login_success(self.admin)
+            app2.update()
+
+            self.assertTrue(app2.sidebar_collapsed)
+            self.assertEqual(int(app2.sidebar.cget("width")), 76)
+            self.assertEqual(app2.btn_toggle_sidebar.cget("text"), "▶")
+            self.assertEqual(app2.brand_text_frame.winfo_manager(), "")
+
+            # 3. Troca para Usuário B: deve manter preferência individual (expandido)
+            app2._on_login_success(user_b)
+            app2.update()
+            self.assertFalse(app2.sidebar_collapsed)
+            self.assertEqual(int(app2.sidebar.cget("width")), 240)
+            self.assertEqual(app2.btn_toggle_sidebar.cget("text"), "◀")
+
+            # 4. Volta para Admin: continua recolhido; expande e verifica persistência do estado expandido
+            app2._on_login_success(self.admin)
+            app2.update()
+            self.assertTrue(app2.sidebar_collapsed)
+            self.assertEqual(int(app2.sidebar.cget("width")), 76)
+
+            app2._toggle_sidebar()
+            app2.update()
+            self.assertFalse(app2.sidebar_collapsed)
+            self.assertEqual(int(app2.sidebar.cget("width")), 240)
+            self.assertFalse(self.settings_service.get_settings(self.admin.id).menu_recolhido)
+        finally:
+            app2.destroy()
+
+        # 5. Terceira inicialização: confirma que o estado expandido também foi persistido
+        app3 = MainWindow(db_path=self.db_path)
+        try:
+            app3.withdraw()
+            app3._on_login_success(self.admin)
+            app3.update()
+            self.assertFalse(app3.sidebar_collapsed)
+            self.assertEqual(int(app3.sidebar.cget("width")), 240)
+        finally:
+            app3.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

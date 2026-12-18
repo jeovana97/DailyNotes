@@ -34,6 +34,7 @@ from utils.input_masks import (
     validate_hm_time_strict,
 )
 from utils.notification_utils import send_windows_notification
+from utils.theme_manager import apply_global_fonts_to_tree
 from utils.window_utils import center_modal_on_parent
 from views.components.dialogs import ask_confirmation, show_message
 
@@ -339,6 +340,8 @@ class TaskFormDialog(ctk.CTkToplevel):
         title_window: str,
         task: Optional[Task] = None,
         categories: Optional[List[str]] = None,
+        initial_due_date: Optional[str] = None,
+        initial_reminder_enabled: bool = False,
     ):
         super().__init__(parent)
         self.title(title_window)
@@ -348,8 +351,14 @@ class TaskFormDialog(ctk.CTkToplevel):
         self.grab_set()
 
         self.task = task
+        self.initial_due_date = (initial_due_date or "").strip()
+        self.initial_reminder_enabled = bool(initial_reminder_enabled)
         self.result: Optional[Dict[str, Any]] = None
         center_modal_on_parent(self, parent, 620, 720)
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+        except Exception:
+            pass
 
         # Mapas amigáveis de rótulo <-> chave
         self._prio_label_to_key = {v: k for k, v in PRIORITY_LABELS.items()}
@@ -737,6 +746,10 @@ class TaskFormDialog(ctk.CTkToplevel):
         # Preenche valores iniciais (edição ou nova tarefa)
         self._populate_initial_values()
         self._toggle_reminders_panel()
+        try:
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass
 
         self.after(80, lambda: self.entry_title.focus_set() if self.winfo_exists() else None)
         self.wait_window(self)
@@ -813,15 +826,20 @@ class TaskFormDialog(ctk.CTkToplevel):
                     self.entry_overdue_time.delete(0, "end")
                     self.entry_overdue_time.insert(0, rem.remind_time or "09:00")
         else:
+            default_due_br = (
+                format_iso_date_br(self.initial_due_date)
+                if self.initial_due_date
+                else today_br
+            )
             self.entry_start_date.insert(0, today_br)
-            self.entry_due_date.insert(0, today_br)
+            self.entry_due_date.insert(0, default_due_br)
             self.opt_priority.set(PRIORITY_LABELS["media"])
             self.opt_status.set(STATUS_LABELS["pendente"])
             self.combo_category.set("")
-            self.entry_rem_date.insert(0, today_br)
+            self.entry_rem_date.insert(0, default_due_br)
             next_hour = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime("%H:00")
             self.entry_rem_time.insert(0, next_hour)
-            self.var_rem_enabled.set(False)
+            self.var_rem_enabled.set(self.initial_reminder_enabled)
 
     def _toggle_reminders_panel(self):
         if self.var_rem_enabled.get():
@@ -1133,7 +1151,15 @@ class TaskDetailDialog(ctk.CTkToplevel):
         )
         self.scroll.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
 
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+        except Exception:
+            pass
         self.reload()
+        try:
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass
         self.lift()
         self.focus_force()
 
@@ -1794,7 +1820,7 @@ class TaskDetailDialog(ctk.CTkToplevel):
         if preview:
             msg += f"\n{preview}"
         send_windows_notification(
-            title=f"⏰ Tarefa DailyNotes: {self.task.title}",
+            title=f"⏰ Tarefa - {config.APP_NAME}: {self.task.title}",
             message=msg,
             play_sound=True,
             task_id=self.task.id,
@@ -1816,8 +1842,24 @@ class TaskDetailDialog(ctk.CTkToplevel):
         cb(due_date, uid)
 
     def refresh_theme(self):
-        for widget in self._selectable_widgets:
-            widget.apply_theme()
+        if not self.winfo_exists():
+            return
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+            if hasattr(self, "top_bar") and self.top_bar.winfo_exists():
+                self.top_bar.configure(
+                    fg_color=config.COLORS["card_dark"],
+                    border_color=config.COLORS["border_dark"],
+                )
+            if hasattr(self, "lbl_win_header") and self.lbl_win_header.winfo_exists():
+                self.lbl_win_header.configure(text_color=config.COLORS["text_dark"])
+        except Exception:
+            pass
+        self.reload()
+        try:
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass
 
 
 class TaskHistoryDialog(ctk.CTkToplevel):
@@ -1921,7 +1963,15 @@ class TaskHistoryDialog(ctk.CTkToplevel):
         )
         self.scroll.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
 
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+        except Exception:
+            pass
         self.reload()
+        try:
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass
         self.lift()
         self.focus_force()
 
@@ -2297,5 +2347,21 @@ class TaskHistoryDialog(ctk.CTkToplevel):
                 pass
 
     def refresh_theme(self):
-        for widget in self._selectable_widgets:
-            widget.apply_theme()
+        if not self.winfo_exists():
+            return
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+            if hasattr(self, "top_bar") and self.top_bar.winfo_exists():
+                self.top_bar.configure(
+                    fg_color=config.COLORS["card_dark"],
+                    border_color=config.COLORS["border_dark"],
+                )
+            if hasattr(self, "lbl_win_header") and self.lbl_win_header.winfo_exists():
+                self.lbl_win_header.configure(text_color=config.COLORS["text_dark"])
+        except Exception:
+            pass
+        self.reload()
+        try:
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass

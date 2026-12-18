@@ -3,6 +3,7 @@ from typing import Optional, Callable, List
 import customtkinter as ctk
 
 import config
+from database.connection import get_data_fingerprint
 from models.user import User
 from services.authentication_service import AuthenticationService
 from views.components.dialogs import show_message, ask_confirmation
@@ -409,9 +410,16 @@ class UsersView(ctk.CTkFrame):
         super().__init__(master, fg_color="transparent")
         self.current_user = current_user
         self.auth_service = auth_service
+        self._last_data_fingerprint = None
 
         self._build_ui()
         self._load_users()
+
+    def on_view_activated(self, **_kwargs):
+        """Recarrega a listagem apenas se a tabela de usuários foi alterada."""
+        fp = get_data_fingerprint(self.auth_service.db_path, self.current_user.id, ("users",))
+        if fp != self._last_data_fingerprint:
+            self._load_users()
 
     def _build_ui(self):
         # Cabeçalho da tela
@@ -460,6 +468,9 @@ class UsersView(ctk.CTkFrame):
             widget.destroy()
 
         users = self.auth_service.list_users(self.current_user)
+        self._last_data_fingerprint = get_data_fingerprint(
+            self.auth_service.db_path, self.current_user.id, ("users",)
+        )
 
         for u in users:
             card = ctk.CTkFrame(

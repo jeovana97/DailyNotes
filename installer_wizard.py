@@ -1,5 +1,5 @@
 """
-Assistente de Instalação (Setup Wizard) para Windows - Diário de Anotações Inteligente.
+Assistente de Instalação (Setup Wizard) para Windows - Anotações Inteligente.
 Este script é compilado pelo PyInstaller em um único pacote instalador executável:
     dist/Instalador_DiarioAnotacoes_Setup.exe (e dist/DiarioAnotacoes_Setup.exe)
 que embute o pacote da aplicação (app_payload.zip em modo --onedir) e os ícones da aplicação,
@@ -17,8 +17,8 @@ from tkinter import ttk, filedialog, messagebox
 try:
     from version import APP_NAME, APP_SHORT_NAME, APP_VERSION, APP_AUTHOR as APP_PUBLISHER
 except ImportError:
-    APP_NAME = "Diário de Anotações Inteligente"
-    APP_SHORT_NAME = "Diário de Anotações"
+    APP_NAME = "Anotações Inteligente"
+    APP_SHORT_NAME = "Anotações Inteligente"
     APP_VERSION = "1.5.0"
     APP_PUBLISHER = "DAILYNotes"
 
@@ -340,7 +340,7 @@ class InstallerWizardApp(tk.Tk):
 
         chk_launch = tk.Checkbutton(
             body,
-            text="Executar o Diário de Anotações ao finalizar a instalação",
+            text=f"Executar o {APP_NAME} ao finalizar a instalação",
             variable=self.launch_after_var,
             **chk_style,
         )
@@ -399,7 +399,7 @@ class InstallerWizardApp(tk.Tk):
     def _browse_dir(self):
         chosen = filedialog.askdirectory(
             parent=self,
-            title="Selecione a pasta onde deseja instalar o Diário de Anotações",
+            title=f"Selecione a pasta onde deseja instalar o {APP_NAME}",
             initialdir=self.install_dir_var.get(),
         )
         if chosen:
@@ -514,6 +514,12 @@ class InstallerWizardApp(tk.Tk):
 
             if self.desktop_shortcut_var.get() and os.path.isdir(desktop_dir):
                 self._set_status("Criando atalho na Área de Trabalho...", 78)
+                legacy_desktop_lnk = os.path.join(desktop_dir, "Diário de Anotações.lnk")
+                if legacy_desktop_lnk != desktop_lnk and os.path.isfile(legacy_desktop_lnk):
+                    try:
+                        os.remove(legacy_desktop_lnk)
+                    except Exception:
+                        pass
                 create_windows_shortcut(
                     target_exe=dest_exe,
                     shortcut_path=desktop_lnk,
@@ -524,6 +530,12 @@ class InstallerWizardApp(tk.Tk):
 
             if self.startmenu_shortcut_var.get() and os.path.isdir(start_menu_dir):
                 self._set_status("Criando atalho no Menu Iniciar...", 88)
+                legacy_start_lnk = os.path.join(start_menu_dir, "Diário de Anotações.lnk")
+                if legacy_start_lnk != start_menu_lnk and os.path.isfile(legacy_start_lnk):
+                    try:
+                        os.remove(legacy_start_lnk)
+                    except Exception:
+                        pass
                 create_windows_shortcut(
                     target_exe=dest_exe,
                     shortcut_path=start_menu_lnk,

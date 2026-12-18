@@ -6,6 +6,7 @@ from typing import Optional, Dict, List, Set, Tuple
 import customtkinter as ctk
 
 import config
+from database.connection import get_data_fingerprint
 from models.user import User
 from models.note import NoteFolder, NoteItem
 from services.note_service import NoteService
@@ -15,7 +16,8 @@ from services.spellcheck_service import WindowsSpellCheckService
 from views.components.dialogs import UnsavedChangesDialog, show_message, ask_confirmation
 from views.components.in_note_find_bar import InNoteFindBar
 from views.components.note_images import EditorImageManager
-from views.components.responsive_toolbar import ResponsiveToolbar
+from views.components.responsive_toolbar import ResponsiveToolbar, WidgetTooltip
+from utils.window_utils import center_modal_on_parent
 from utils.rich_text import (
     RichTextController,
     AVAILABLE_FONTS,
@@ -28,7 +30,13 @@ from utils.editor_history import (
     record_history_after_action,
 )
 from utils.editor_shortcuts import EditorAssistController
-from utils.theme_manager import apply_theme_to_textbox, get_note_font_defaults
+from utils.theme_manager import (
+    apply_global_fonts_to_tree,
+    apply_theme_to_textbox,
+    get_active_visual_settings,
+    get_note_font_defaults,
+    get_ui_font,
+)
 from utils.syntax_highlighter import (
     ALL_SYNTAX_TAGS,
     OffsetMapper,
@@ -48,6 +56,148 @@ from utils.syntax_highlighter import (
     focus_search_match,
     clear_search_highlights,
 )
+
+
+class IgnoreSearchScopeDialog(ctk.CTkToplevel):
+    """
+    Modal exibido ao ativar/desativar 'Ignorar na Pesquisa' em uma pasta que possui subpastas.
+    Permite aplicar somente na pasta selecionada (preservando configurações individuais das subpastas)
+    ou aplicar também a todas as subpastas descendentes.
+    """
+
+    def __init__(
+        self,
+        parent,
+        folder_name: str,
+        target_ignore: bool,
+        subfolders_count: int,
+        auto_wait: bool = True,
+    ):
+        super().__init__(parent.winfo_toplevel())
+        self.choice: Optional[str] = None  # "only_folder" | "with_subfolders" | None
+
+        self.title("Ignorar na Pesquisa")
+        dialog_w, dialog_h = 500, 275
+        self.geometry(f"{dialog_w}x{dialog_h}")
+        self.resizable(False, False)
+        self.transient(parent.winfo_toplevel())
+        self.grab_set()
+        center_modal_on_parent(self, parent.winfo_toplevel(), dialog_w, dialog_h)
+
+        try:
+            self.configure(fg_color=config.COLORS["bg_dark"])
+        except Exception:
+            pass
+
+        self.container = ctk.CTkFrame(
+            self,
+            corner_radius=12,
+            fg_color=config.COLORS["card_dark"],
+            border_width=1,
+            border_color=config.COLORS["border_dark"],
+        )
+        self.container.pack(fill="both", expand=True, padx=14, pady=14)
+
+        action_title = (
+            "🚫 Ignorar na Pesquisa Avançada"
+            if target_ignore
+            else "🔍 Voltar a Exibir na Pesquisa Avançada"
+        )
+        ctk.CTkLabel(
+            self.container,
+            text=action_title,
+            font=get_ui_font(size_delta=2, weight="bold"),
+            text_color=config.COLORS["text_dark"],
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(14, 6))
+
+        sub_word = "subpasta" if subfolders_count == 1 else "subpastas"
+        if target_ignore:
+            desc = (
+                f"A pasta '{folder_name}' possui {subfolders_count} {sub_word}.\n\n"
+                "Deseja ignorar na Pesquisa Avançada somente esta pasta "
+                "(mantendo a configuração individual de cada subpasta) ou aplicar "
+                "também a todas as suas subpastas?"
+            )
+            lbl_only = "📁 Somente esta pasta"
+            lbl_all = f"📂 Esta pasta e todas as subpastas ({subfolders_count})"
+        else:
+            desc = (
+                f"A pasta '{folder_name}' possui {subfolders_count} {sub_word}.\n\n"
+                "Deseja desativar 'Ignorar na Pesquisa' somente nesta pasta "
+                "(mantendo a configuração individual de cada subpasta) ou também "
+                "em todas as suas subpastas?"
+            )
+            lbl_only = "📁 Somente esta pasta"
+            lbl_all = f"📂 Esta pasta e todas as subpastas ({subfolders_count})"
+
+        ctk.CTkLabel(
+            self.container,
+            text=desc,
+            font=get_ui_font(size_delta=-1),
+            text_color=config.COLORS["text_muted"],
+            wraplength=435,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(0, 14))
+
+        self.btn_only = ctk.CTkButton(
+            self.container,
+            text=lbl_only,
+            height=34,
+            corner_radius=8,
+            font=get_ui_font(size_delta=-1, weight="bold"),
+            fg_color=config.COLORS["primary"],
+            hover_color=config.COLORS["primary_hover"],
+            text_color="#FFFFFF",
+            command=lambda: self._select("only_folder"),
+        )
+        self.btn_only.pack(fill="x", padx=18, pady=(0, 6))
+
+        self.btn_all = ctk.CTkButton(
+            self.container,
+            text=lbl_all,
+            height=34,
+            corner_radius=8,
+            font=get_ui_font(size_delta=-1, weight="bold"),
+            fg_color=config.COLORS["warning"] if target_ignore else config.COLORS["success"],
+            hover_color=config.COLORS["warning_hover"] if target_ignore else config.COLORS["success_hover"],
+            text_color="#FFFFFF",
+            command=lambda: self._select("with_subfolders"),
+        )
+        self.btn_all.pack(fill="x", padx=18, pady=(0, 6))
+
+        self.btn_cancel = ctk.CTkButton(
+            self.container,
+            text="Cancelar",
+            height=30,
+            corner_radius=8,
+            font=get_ui_font(size_delta=-1),
+            fg_color=config.COLORS["card_dark_alt"],
+            hover_color=config.COLORS["border_dark"],
+            text_color=config.COLORS["button_text"],
+            command=self._cancel,
+        )
+        self.btn_cancel.pack(fill="x", padx=18, pady=(0, 10))
+
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.bind("<Escape>", lambda _e: self._cancel())
+
+        try:
+            apply_global_fonts_to_tree(self)
+        except Exception:
+            pass
+
+        if auto_wait:
+            self.wait_window(self)
+
+    def _select(self, value: str):
+        self.choice = value
+        self.destroy()
+
+    def _cancel(self):
+        self.choice = None
+        self.destroy()
 
 
 class FolderDialog(ctk.CTkToplevel):
@@ -741,6 +891,8 @@ class NotesView(ctk.CTkFrame):
         self.selected_folder_id: Optional[int] = initial_folder_id
         self.expanded_folders: Set[int] = set()
         self._initial_expansion_done = False
+        self._tree_tooltips: List[WidgetTooltip] = []
+        self._folder_row_widgets: Dict[int, Dict[str, object]] = {}
         self.highlight_query: str = (highlight_query or "").strip()
         self._search_matches: List[Tuple[str, str]] = []
         self._current_match_idx: int = -1
@@ -762,15 +914,15 @@ class NotesView(ctk.CTkFrame):
         self._spellcheck_gen = 0
         self._spell_tag_mode: Optional[str] = None
         self.spellcheck_enabled = tk.BooleanVar(value=self.spell_service.is_available)
+        self._last_data_fingerprint = None
 
         self._build_ui()
-        self._refresh_folder_combo(selected_folder_id=initial_folder_id)
-        self._refresh_tree()
 
         if initial_note_id is not None:
             self.load_note(initial_note_id, preserve_highlight=bool(self.highlight_query))
         else:
             self._prepare_blank_note(folder_id=initial_folder_id)
+            self._refresh_tree()
 
         # Vincula atalhos Ctrl+S, Ctrl+F, F3 / Shift+F3 e Esc
         self.txt_content.bind("<Control-s>", lambda e: (self.save_current_note(), "break")[1])
@@ -798,6 +950,74 @@ class NotesView(ctk.CTkFrame):
                 top.bind("<Escape>", self._on_toplevel_escape, add="+")
         except Exception:
             pass
+
+    def _resolve_color(self, color_val) -> str:
+        if isinstance(color_val, (tuple, list)):
+            is_dark = ctk.get_appearance_mode() == "Dark"
+            return str(color_val[1] if is_dark and len(color_val) > 1 else color_val[0])
+        return str(color_val)
+
+    def pause_background_tasks(self):
+        """Pausa timers pendentes ao ocultar a tela em cache (preserva edição não salva)."""
+        if self.spellcheck_timer_id:
+            try:
+                self.after_cancel(self.spellcheck_timer_id)
+            except Exception:
+                pass
+            self.spellcheck_timer_id = None
+        if self.autosave_timer_id:
+            try:
+                self.after_cancel(self.autosave_timer_id)
+            except Exception:
+                pass
+            self.autosave_timer_id = None
+
+    def on_view_activated(
+        self,
+        folder_id: Optional[int] = None,
+        note_id: Optional[int] = None,
+        highlight_query: Optional[str] = None,
+        **_kwargs,
+    ):
+        """
+        Chamado ao reexibir a tela de Notas em cache.
+        Preserva integralmente a nota aberta e textos não salvos; só atualiza a árvore
+        se notas/pastas tiverem mudado no SQLite ou se uma nota específica foi solicitada.
+        """
+        if note_id is not None:
+            clean_hq = (highlight_query or "").strip()
+            same_note = self.active_note is not None and self.active_note.id == note_id
+            if not same_note:
+                if not self.confirm_discard_if_unsaved():
+                    return
+                self.highlight_query = clean_hq
+                self.load_note(note_id, preserve_highlight=bool(clean_hq))
+            else:
+                if clean_hq:
+                    self.highlight_query = clean_hq
+                    self._apply_search_highlights()
+            return
+
+        fp = get_data_fingerprint(
+            self.note_service.db_path, self.current_user.id, ("notes", "note_folders")
+        )
+        if fp != self._last_data_fingerprint:
+            # Atualiza combo e árvore sem perder o texto/título em edição
+            target_folder = (
+                self._editor_folder_id
+                if self.has_unsaved_changes
+                else (self.active_note.folder_id if self.active_note is not None else self._editor_folder_id)
+            )
+            self._suppress_change_events = True
+            try:
+                self._refresh_folder_combo(target_folder)
+            finally:
+                self._suppress_change_events = False
+            self._refresh_tree()
+        elif folder_id is not None and folder_id != self.selected_folder_id:
+            self.selected_folder_id = folder_id
+            self._expand_folder_and_ancestors(folder_id)
+            self._refresh_tree()
 
     def _on_ctrl_s_global(self):
         try:
@@ -1609,9 +1829,15 @@ class NotesView(ctk.CTkFrame):
         else:
             path_map = self.note_service.get_folder_path_map(self.current_user.id)
             folder_path = path_map.get(self.selected_folder_id, "Raiz (Sem pasta)")
-            self.lbl_selected_context.configure(
-                text=f"📍 Pasta: {self._truncate_path_end(folder_path, 34)}"
-            )
+            folder_obj = self.note_service.get_folder(self.current_user.id, self.selected_folder_id)
+            if folder_obj is not None and folder_obj.ignore_in_search:
+                self.lbl_selected_context.configure(
+                    text=f"📍 Pasta: {self._truncate_path_end(folder_path, 24)}  •  🚫 Ignorada na Pesquisa"
+                )
+            else:
+                self.lbl_selected_context.configure(
+                    text=f"📍 Pasta: {self._truncate_path_end(folder_path, 34)}"
+                )
 
     def _refresh_folder_combo(self, selected_folder_id: Optional[int] = None):
         """Atualiza o combobox de seleção de pasta no topo do editor, resolvendo sempre pelo ID."""
@@ -1643,6 +1869,8 @@ class NotesView(ctk.CTkFrame):
           e exibe as notas correspondentes (estilo '📄 NOME DA NOTA').
         - Se a busca estiver vazia, renderiza a árvore hierárquica de pastas, subpastas e notas.
         """
+        self._tree_tooltips.clear()
+        self._folder_row_widgets.clear()
         for widget in self.tree_scroll.winfo_children():
             widget.destroy()
 
@@ -1662,6 +1890,9 @@ class NotesView(ctk.CTkFrame):
             self._render_hierarchy_tree(all_notes)
 
         self._update_selected_context_label()
+        self._last_data_fingerprint = get_data_fingerprint(
+            self.note_service.db_path, self.current_user.id, ("notes", "note_folders")
+        )
 
     def _render_search_results(self, query: str):
         """Exibe os resultados filtrados pelo nome da nota salva."""
@@ -1774,45 +2005,109 @@ class NotesView(ctk.CTkFrame):
         is_expanded: bool,
     ):
         is_selected_folder = (self.selected_folder_id == folder.id)
-        row_frame = ctk.CTkFrame(parent, fg_color="transparent")
+        is_ignored = bool(folder.ignore_in_search)
+
+        panel_bg = self._resolve_color(config.COLORS["card_dark"])
+        hover_bg = self._resolve_color(config.COLORS["card_dark_alt"])
+        txt_normal = self._resolve_color(config.COLORS["text_dark"])
+        txt_muted = self._resolve_color(config.COLORS["text_muted"])
+        warn_bg = self._resolve_color(config.COLORS["warning"])
+        ui_fam = str(get_active_visual_settings().get("fonte_geral") or "Segoe UI")
+
+        row_bg = hover_bg if is_selected_folder else panel_bg
+        row_fg = txt_normal if (is_selected_folder or not is_ignored) else txt_muted
+
+        row_frame = tk.Frame(parent, bg=panel_bg, bd=0, highlightthickness=0)
         row_frame.pack(fill="x", padx=(depth * 14, 0), pady=1)
 
         arrow = "▾" if is_expanded else "▸"
         icon = "📂" if is_expanded else "📁"
-        max_len = max(14, self.MAX_SIDEBAR_TITLE_CHARS - (depth * 2) - 4)
+        extra_trim = 7 if is_ignored else 4
+        max_len = max(12, self.MAX_SIDEBAR_TITLE_CHARS - (depth * 2) - extra_trim)
         display_name = self._truncate_label(folder.name, max_len)
 
-        btn_folder = ctk.CTkButton(
+        btn_folder = tk.Button(
             row_frame,
-            text=f"{arrow} {icon}  {display_name}",
-            height=32,
-            corner_radius=6,
+            text=f" {arrow} {icon}  {display_name}",
             anchor="w",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color=config.COLORS["card_dark_alt"] if is_selected_folder else "transparent",
-            hover_color=config.COLORS["card_dark_alt"],
-            text_color=config.COLORS["text_dark"],
+            font=(ui_fam, 10, "bold"),
+            bg=row_bg,
+            fg=row_fg,
+            activebackground=hover_bg,
+            activeforeground=txt_normal,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=6,
+            pady=5,
+            cursor="hand2",
             command=lambda fid=folder.id: self._on_folder_row_clicked(fid),
         )
         btn_folder.pack(side="left", fill="x", expand=True)
 
+        if not is_selected_folder:
+            btn_folder.bind("<Enter>", lambda _e, b=btn_folder, h=hover_bg: b.configure(bg=h), add="+")
+            btn_folder.bind("<Leave>", lambda _e, b=btn_folder, n=row_bg: b.configure(bg=n), add="+")
+
         # Botão compacto de menu de ações da pasta
-        btn_menu = ctk.CTkButton(
+        btn_menu = tk.Button(
             row_frame,
             text="⋯",
-            width=26,
-            height=28,
-            corner_radius=6,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color="transparent",
-            hover_color=config.COLORS["card_dark_alt"],
-            text_color=config.COLORS["text_muted"],
+            width=2,
+            font=(ui_fam, 10, "bold"),
+            bg=panel_bg,
+            fg=txt_muted,
+            activebackground=hover_bg,
+            activeforeground=txt_normal,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=4,
+            pady=4,
+            cursor="hand2",
             command=lambda f=folder, w=btn_folder: self._show_folder_context_menu_at_widget(f, w),
         )
         btn_menu.pack(side="right", padx=(2, 0))
+        btn_menu.bind("<Enter>", lambda _e, b=btn_menu, h=hover_bg: b.configure(bg=h), add="+")
+        btn_menu.bind("<Leave>", lambda _e, b=btn_menu, n=panel_bg: b.configure(bg=n), add="+")
+
+        badge_ignored = None
+        if is_ignored:
+            badge_ignored = tk.Label(
+                row_frame,
+                text="🚫",
+                font=(ui_fam, 9, "bold"),
+                bg=warn_bg,
+                fg="#FFFFFF",
+                padx=4,
+                pady=1,
+                cursor="hand2",
+            )
+            badge_ignored.pack(side="right", padx=(2, 0))
+            badge_ignored.bind("<Button-1>", lambda _e=None, fid=folder.id: self._on_folder_row_clicked(fid))
+            badge_ignored.bind("<Button-3>", lambda e, f=folder: self._show_folder_context_menu(e, f))
+            badge_ignored.bind("<Button-2>", lambda e, f=folder: self._show_folder_context_menu(e, f))
+            self._tree_tooltips.extend([
+                WidgetTooltip(
+                    badge_ignored,
+                    "Ignorada na Pesquisa Avançada (clique com o botão direito para alterar)",
+                ),
+                WidgetTooltip(
+                    btn_folder,
+                    f"{folder.name} — Ignorada na Pesquisa Avançada",
+                ),
+            ])
 
         btn_folder.bind("<Button-3>", lambda e, f=folder: self._show_folder_context_menu(e, f))
         btn_folder.bind("<Button-2>", lambda e, f=folder: self._show_folder_context_menu(e, f))
+
+        if folder.id is not None:
+            self._folder_row_widgets[folder.id] = {
+                "frame": row_frame,
+                "button": btn_folder,
+                "badge_ignored": badge_ignored,
+                "folder": folder,
+            }
 
     def _create_note_row_widget(
         self,
@@ -1822,7 +2117,16 @@ class NotesView(ctk.CTkFrame):
         subtitle_path: str = "",
     ):
         is_active = (self.active_note is not None and self.active_note.id == note.id)
-        row_frame = ctk.CTkFrame(parent, fg_color="transparent")
+
+        panel_bg = self._resolve_color(config.COLORS["card_dark"])
+        hover_bg = self._resolve_color(config.COLORS["card_dark_alt"])
+        primary_bg = self._resolve_color(config.COLORS["primary"])
+        primary_hover = self._resolve_color(config.COLORS["primary_hover"])
+        txt_normal = self._resolve_color(config.COLORS["text_dark"])
+        txt_muted = self._resolve_color(config.COLORS["text_muted"])
+        ui_fam = str(get_active_visual_settings().get("fonte_geral") or "Segoe UI")
+
+        row_frame = tk.Frame(parent, bg=panel_bg, bd=0, highlightthickness=0)
         row_frame.pack(fill="x", padx=(depth * 14, 0), pady=1)
 
         max_len = max(16, self.MAX_SIDEBAR_TITLE_CHARS - (depth * 2))
@@ -1830,40 +2134,59 @@ class NotesView(ctk.CTkFrame):
 
         if subtitle_path:
             short_path = self._truncate_label(subtitle_path, 22)
-            label_text = f"📄  {truncated_title}\n      📁 {short_path}"
-            btn_height = 44
+            label_text = f" 📄  {truncated_title}\n       📁 {short_path}"
+            pad_y = 4
         else:
-            label_text = f"📄  {truncated_title}"
-            btn_height = 32
+            label_text = f" 📄  {truncated_title}"
+            pad_y = 5
 
-        btn_note = ctk.CTkButton(
+        base_bg = primary_bg if is_active else panel_bg
+        enter_bg = primary_hover if is_active else hover_bg
+        base_fg = "#FFFFFF" if is_active else txt_normal
+
+        btn_note = tk.Button(
             row_frame,
             text=label_text,
-            height=btn_height,
-            corner_radius=6,
             anchor="w",
-            font=ctk.CTkFont(size=13, weight="bold" if is_active else "normal"),
-            fg_color=config.COLORS["primary"] if is_active else "transparent",
-            hover_color=config.COLORS["primary_hover"] if is_active else config.COLORS["card_dark_alt"],
-            text_color="#FFFFFF" if is_active else config.COLORS["text_dark"],
+            justify="left",
+            font=(ui_fam, 10, "bold" if is_active else "normal"),
+            bg=base_bg,
+            fg=base_fg,
+            activebackground=enter_bg,
+            activeforeground=base_fg,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=6,
+            pady=pad_y,
+            cursor="hand2",
             command=lambda n=note: self._on_note_row_clicked(n),
         )
         btn_note.pack(side="left", fill="x", expand=True)
+        btn_note.bind("<Enter>", lambda _e, b=btn_note, h=enter_bg: b.configure(bg=h), add="+")
+        btn_note.bind("<Leave>", lambda _e, b=btn_note, n=base_bg: b.configure(bg=n), add="+")
 
         # Botão compacto de menu de ações da nota (incluindo Mover de Pasta)
-        btn_note_menu = ctk.CTkButton(
+        btn_note_menu = tk.Button(
             row_frame,
             text="⋯",
-            width=26,
-            height=28,
-            corner_radius=6,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color="transparent",
-            hover_color=config.COLORS["card_dark_alt"],
-            text_color=config.COLORS["text_muted"],
+            width=2,
+            font=(ui_fam, 10, "bold"),
+            bg=panel_bg,
+            fg=txt_muted,
+            activebackground=hover_bg,
+            activeforeground=txt_normal,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=4,
+            pady=4,
+            cursor="hand2",
             command=lambda n=note, w=btn_note: self._show_note_context_menu_at_widget(n, w),
         )
         btn_note_menu.pack(side="right", padx=(2, 0))
+        btn_note_menu.bind("<Enter>", lambda _e, b=btn_note_menu, h=hover_bg: b.configure(bg=h), add="+")
+        btn_note_menu.bind("<Leave>", lambda _e, b=btn_note_menu, n=panel_bg: b.configure(bg=n), add="+")
 
         btn_note.bind("<Button-3>", lambda e, n=note: self._show_note_context_menu(e, n))
         btn_note.bind("<Button-2>", lambda e, n=note: self._show_note_context_menu(e, n))
@@ -2031,7 +2354,82 @@ class NotesView(ctk.CTkFrame):
     def _show_folder_context_menu(self, event, folder: NoteFolder):
         self._popup_folder_menu(folder, event.x_root, event.y_root)
 
-    def _popup_folder_menu(self, folder: NoteFolder, x_root: int, y_root: int):
+    def _on_toggle_folder_ignore_in_search(
+        self,
+        folder: NoteFolder,
+        include_subfolders: Optional[bool] = None,
+    ) -> Optional[Tuple[NoteFolder, List[int]]]:
+        """
+        Ativa ou desativa a opção 'Ignorar na Pesquisa' para a pasta selecionada (por ID).
+        Se a pasta possuir subpastas e `include_subfolders` não tiver sido fornecido,
+        oferece ao usuário a escolha de aplicar somente a esta pasta ou também a todas as subpastas.
+        """
+        fresh = self.note_service.get_folder(self.current_user.id, folder.id)
+        if fresh is None:
+            self._refresh_tree()
+            return None
+
+        target_ignore = not fresh.ignore_in_search
+        apply_subs = include_subfolders
+
+        if apply_subs is None:
+            descendants = self.note_service.get_descendant_folder_ids(
+                self.current_user.id, fresh.id
+            )
+            if descendants:
+                dlg = IgnoreSearchScopeDialog(
+                    self,
+                    folder_name=fresh.name,
+                    target_ignore=target_ignore,
+                    subfolders_count=len(descendants),
+                )
+                if dlg.choice is None:
+                    return None
+                apply_subs = (dlg.choice == "with_subfolders")
+            else:
+                apply_subs = False
+
+        try:
+            updated, affected_ids = self.note_service.set_folder_ignore_in_search(
+                user_id=self.current_user.id,
+                folder_id=fresh.id,
+                ignore=target_ignore,
+                include_subfolders=bool(apply_subs),
+            )
+        except Exception as e:
+            show_message(
+                self,
+                "Erro ao Atualizar Pasta",
+                f"Não foi possível salvar a configuração da pasta:\n{e}",
+                kind="danger",
+            )
+            return None
+
+        self._refresh_tree()
+        return updated, affected_ids
+
+    def _apply_ignore_to_all_subfolders(self, folder: NoteFolder, ignore: bool):
+        """Aplica diretamente o estado 'Ignorar na Pesquisa' à pasta e a todas as suas subpastas."""
+        try:
+            self.note_service.set_folder_ignore_in_search(
+                user_id=self.current_user.id,
+                folder_id=folder.id,
+                ignore=bool(ignore),
+                include_subfolders=True,
+            )
+        except Exception as e:
+            show_message(
+                self,
+                "Erro ao Atualizar Subpastas",
+                f"Não foi possível aplicar a configuração às subpastas:\n{e}",
+                kind="danger",
+            )
+            return
+        self._refresh_tree()
+
+    def _build_folder_context_menu(self, folder: NoteFolder) -> tk.Menu:
+        fresh_folder = self.note_service.get_folder(self.current_user.id, folder.id) or folder
+
         mode = ctk.get_appearance_mode()
         is_dark = (mode == "Dark")
         menu_bg = config.COLORS["card_dark"][1 if is_dark else 0]
@@ -2050,21 +2448,49 @@ class NotesView(ctk.CTkFrame):
             bd=1,
         )
         menu.add_command(
-            label=f"📄 Nova Nota em '{folder.name}'",
-            command=lambda: self._create_note_in_folder(folder.id),
+            label=f"📄 Nova Nota em '{fresh_folder.name}'",
+            command=lambda: self._create_note_in_folder(fresh_folder.id),
         )
         menu.add_command(
-            label=f"📁 Nova Subpasta em '{folder.name}'",
-            command=lambda: self._on_new_folder_clicked(parent_folder_id=folder.id),
+            label=f"📁 Nova Subpasta em '{fresh_folder.name}'",
+            command=lambda: self._on_new_folder_clicked(parent_folder_id=fresh_folder.id),
         )
         menu.add_command(
-            label=f"📥 Importar Arquivos para '{folder.name}'...",
-            command=lambda: self._on_import_notes_clicked(default_folder_id=folder.id),
+            label=f"📥 Importar Arquivos para '{fresh_folder.name}'...",
+            command=lambda: self._on_import_notes_clicked(default_folder_id=fresh_folder.id),
         )
+        menu.add_separator()
+
+        ignore_label = (
+            "✔ Ignorar na Pesquisa"
+            if fresh_folder.ignore_in_search
+            else "☐ Ignorar na Pesquisa"
+        )
+        menu.add_command(
+            label=ignore_label,
+            command=lambda f=fresh_folder: self._on_toggle_folder_ignore_in_search(f),
+        )
+        if fresh_folder.ignore_in_search:
+            all_folders_map = {
+                f.id: f
+                for f in self.note_service.list_folders(self.current_user.id)
+                if f.id is not None
+            }
+            desc_ids = self.note_service._collect_descendant_ids(
+                list(all_folders_map.values()), fresh_folder.id
+            )
+            if any(
+                did in all_folders_map and not all_folders_map[did].ignore_in_search
+                for did in desc_ids
+            ):
+                menu.add_command(
+                    label="📂 Aplicar 'Ignorar na Pesquisa' às subpastas",
+                    command=lambda f=fresh_folder: self._apply_ignore_to_all_subfolders(f, True),
+                )
         menu.add_separator()
         menu.add_command(
             label="✏️ Renomear / Mover Pasta...",
-            command=lambda f=folder: self._on_edit_folder(f),
+            command=lambda f=fresh_folder: self._on_edit_folder(f),
         )
 
         # Submenu rápido para mover a pasta diretamente para outro destino (identificado por ID)
@@ -2080,22 +2506,26 @@ class NotesView(ctk.CTkFrame):
             bd=1,
         )
         folder_dest_options = self.note_service.get_folder_tree_options(
-            self.current_user.id, exclude_folder_id=folder.id
+            self.current_user.id, exclude_folder_id=fresh_folder.id
         )
         for dest_id, dest_label in folder_dest_options:
-            is_current_parent = (dest_id == folder.parent_id)
+            is_current_parent = (dest_id == fresh_folder.parent_id)
             prefix = "✔ " if is_current_parent else "    "
             move_folder_submenu.add_command(
                 label=f"{prefix}{dest_label}",
                 state="disabled" if is_current_parent else "normal",
-                command=lambda target_pid=dest_id, f=folder: self._quick_move_folder(f, target_pid),
+                command=lambda target_pid=dest_id, f=fresh_folder: self._quick_move_folder(f, target_pid),
             )
         menu.add_cascade(label="📂 Mover pasta para", menu=move_folder_submenu)
 
         menu.add_command(
             label="🗑️ Excluir Pasta",
-            command=lambda f=folder: self._on_delete_folder(f),
+            command=lambda f=fresh_folder: self._on_delete_folder(f),
         )
+        return menu
+
+    def _popup_folder_menu(self, folder: NoteFolder, x_root: int, y_root: int):
+        menu = self._build_folder_context_menu(folder)
         try:
             menu.tk_popup(x_root, y_root)
         finally:

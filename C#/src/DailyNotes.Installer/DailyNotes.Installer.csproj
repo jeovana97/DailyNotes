@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>DailyNotes.Installer</RootNamespace>
+    <AssemblyName>AnotacoesInteligente_Setup</AssemblyName>
+    <AssemblyTitle>Instalador — Anotações Inteligente</AssemblyTitle>
+    <Description>Assistente de Instalação e Atualização — Anotações Inteligente (C# / .NET 10)</Description>
+    <ApplicationIcon>..\DailyNotes.Desktop\Assets\icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\DailyNotes.Desktop\Assets\icon.ico" Link="Assets\icon.ico" />
+    <Resource Include="..\DailyNotes.Desktop\Assets\icon.png" Link="Assets\icon.png" />
+  </ItemGroup>
+
+  <!-- Quando publicado via publish-release.ps1, o pacote ZIP da aplicação vai embutido no próprio Setup.exe -->
+  <ItemGroup Condition="'$(AppPayloadZipPath)' != '' and Exists('$(AppPayloadZipPath)')">
+    <EmbeddedResource Include="$(AppPayloadZipPath)" LogicalName="DailyNotes.Installer.app_payload.zip" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DailyNotes.Tests" />
+  </ItemGroup>
+</Project>

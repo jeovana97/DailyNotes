@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using DailyNotes.Application.DTOs;
@@ -43,9 +44,14 @@ public partial class UpdateCheckDialog : Window
 
             if (!string.IsNullOrWhiteSpace(_result.DownloadUrl))
             {
-                BtnDownload.Content = string.IsNullOrWhiteSpace(_result.AssetSizeDisplay)
-                    ? "⬇️ Baixar Instalador"
-                    : $"⬇️ Baixar ({_result.AssetSizeDisplay})";
+                var isExe = (_result.AssetName ?? string.Empty).EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+                BtnDownload.Content = isExe
+                    ? (string.IsNullOrWhiteSpace(_result.AssetSizeDisplay)
+                        ? "🚀 Atualizar Agora"
+                        : $"🚀 Atualizar Agora ({_result.AssetSizeDisplay})")
+                    : (string.IsNullOrWhiteSpace(_result.AssetSizeDisplay)
+                        ? "⬇️ Baixar Pacote"
+                        : $"⬇️ Baixar ({_result.AssetSizeDisplay})");
                 BtnDownload.Visibility = Visibility.Visible;
             }
         }
@@ -67,37 +73,76 @@ public partial class UpdateCheckDialog : Window
     {
         if (string.IsNullOrWhiteSpace(_result?.DownloadUrl)) return;
 
-        var saveDlg = new SaveFileDialog
-        {
-            Title = "Salvar Instalador",
-            Filter = "Executável (*.exe)|*.exe",
-            FileName = _result.AssetName ?? $"AnotacoesInteligente_v{_result.LatestVersion}_Setup.exe"
-        };
+        var assetName = _result.AssetName ?? $"AnotacoesInteligente_Setup_v{_result.LatestVersion}.exe";
+        var isExeInstaller = assetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 
-        if (saveDlg.ShowDialog(this) != true) return;
+        string destPath;
+        if (isExeInstaller)
+        {
+            var updatesDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DiarioAnotacoes",
+                "updates");
+            Directory.CreateDirectory(updatesDir);
+            destPath = Path.Combine(updatesDir, assetName);
+        }
+        else
+        {
+            var saveDlg = new SaveFileDialog
+            {
+                Title = "Salvar Pacote de Atualização",
+                Filter = "Pacote ZIP (*.zip)|*.zip|Todos os arquivos (*.*)|*.*",
+                FileName = assetName
+            };
+            if (saveDlg.ShowDialog(this) != true) return;
+            destPath = saveDlg.FileName;
+        }
 
         BtnDownload.IsEnabled = false;
         ProgressBar.Visibility = Visibility.Visible;
         ProgressBar.Value = 0;
-        TxtStatus.Text = "⬇️ Baixando instalador...";
+        TxtStatus.Text = isExeInstaller ? "⬇️ Baixando instalador da atualização..." : "⬇️ Baixando pacote...";
 
         var progress = new Progress<double>(pct =>
         {
             ProgressBar.Value = pct;
-            TxtStatus.Text = $"⬇️ Baixando instalador... {pct:F0}%";
+            TxtStatus.Text = $"⬇️ Baixando atualização... {pct:F0}%";
         });
 
-        var res = await _updateService.DownloadInstallerAsync(_result.DownloadUrl, saveDlg.FileName, progress);
+        var res = await _updateService.DownloadInstallerAsync(_result.DownloadUrl, destPath, progress);
         BtnDownload.IsEnabled = true;
 
-        if (res.Success)
+        if (!res.Success)
         {
-            TxtStatus.Text = $"✅ Download concluído em: {Path.GetFileName(saveDlg.FileName)}";
-            _dialogService.OpenFolderInExplorer(Path.GetDirectoryName(saveDlg.FileName)!);
+            TxtStatus.Text = $"❌ {res.Message}";
+            return;
+        }
+
+        if (isExeInstaller)
+        {
+            try
+            {
+                TxtStatus.Text = "✅ Download concluído! Iniciando o instalador da nova versão...";
+                var currentInstallDir = AppContext.BaseDirectory.TrimEnd('\\');
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = destPath,
+                    Arguments = $"--install-dir \"{currentInstallDir}\"",
+                    UseShellExecute = true
+                });
+
+                System.Windows.Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = $"⚠️ Instalador baixado, mas não foi possível iniciar automaticamente: {ex.Message}";
+                _dialogService.OpenFolderInExplorer(Path.GetDirectoryName(destPath)!);
+            }
         }
         else
         {
-            TxtStatus.Text = $"❌ {res.Message}";
+            TxtStatus.Text = $"✅ Download concluído em: {Path.GetFileName(destPath)}";
+            _dialogService.OpenFolderInExplorer(Path.GetDirectoryName(destPath)!);
         }
     }
 }

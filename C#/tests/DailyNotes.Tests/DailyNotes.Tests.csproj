@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\src\DailyNotes.Application\DailyNotes.Application.csproj" />
     <ProjectReference Include="..\..\src\DailyNotes.Infrastructure\DailyNotes.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\DailyNotes.Desktop\DailyNotes.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\DailyNotes.Installer\DailyNotes.Installer.csproj" />
   </ItemGroup>
 
   <ItemGroup>

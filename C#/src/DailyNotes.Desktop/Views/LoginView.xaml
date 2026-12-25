@@ -1,0 +1,364 @@
+<UserControl x:Class="DailyNotes.Desktop.Views.LoginView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:DailyNotes.Desktop.Controls"
+             Background="{DynamicResource WindowBgBrush}">
+    <Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Border Style="{StaticResource CardBorderStyle}"
+                    Width="460"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center"
+                    Margin="24"
+                    Padding="32,28">
+                <StackPanel>
+                    <!-- Cabeçalho da Marca -->
+                    <StackPanel HorizontalAlignment="Center" Margin="0,0,0,20">
+                        <Image Source="pack://application:,,,/AnotacoesInteligente;component/Assets/icon.png"
+                               Width="56" Height="56"
+                               HorizontalAlignment="Center"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="{Binding AppName}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="22"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,10,0,2" />
+                        <TextBlock Text="{Binding AppVersion, StringFormat='Versão {0} • .NET 10 WPF'}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   HorizontalAlignment="Center" />
+
+                        <Border Style="{StaticResource DevBadgeBorderStyle}"
+                                HorizontalAlignment="Center"
+                                Margin="0,8,0,0"
+                                Visibility="{Binding IsDevMode, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="🧪 Base de Testes (dev-data)"
+                                       Foreground="White"
+                                       FontSize="11"
+                                       FontWeight="Bold" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Mensagens de Erro e Sucesso -->
+                    <Border Background="#FEE2E2"
+                            BorderBrush="{DynamicResource DangerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12,8"
+                            Margin="0,0,0,14"
+                            Visibility="{Binding ErrorMessage, Converter={StaticResource StrToVis}}">
+                        <TextBlock Text="{Binding ErrorMessage}"
+                                   Foreground="#991B1B"
+                                   TextWrapping="Wrap"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold" />
+                    </Border>
+
+                    <Border Background="#DCFCE7"
+                            BorderBrush="{DynamicResource SuccessBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12,8"
+                            Margin="0,0,0,14"
+                            Visibility="{Binding StatusMessage, Converter={StaticResource StrToVis}}">
+                        <TextBlock Text="{Binding StatusMessage}"
+                                   Foreground="#166534"
+                                   TextWrapping="Wrap"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold" />
+                    </Border>
+
+                    <!-- ========================================================= -->
+                    <!-- MODO 1: LOGIN PADRÃO                                      -->
+                    <!-- ========================================================= -->
+                    <StackPanel Visibility="{Binding IsLoginMode, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Usuário" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="TxtLoginUser"
+                                 Style="{StaticResource ModernTextBoxStyle}"
+                                 Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,12" />
+
+                        <TextBlock Text="Senha" Style="{StaticResource FieldLabelStyle}" />
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <PasswordBox x:Name="PwdLogin"
+                                         Style="{StaticResource ModernPasswordBoxStyle}"
+                                         PasswordChanged="PwdLogin_PasswordChanged"
+                                         KeyDown="LoginInput_KeyDown"
+                                         Visibility="{Binding ShowPassword, Converter={StaticResource InvBoolToVis}}" />
+
+                            <TextBox x:Name="TxtLoginPasswordPlain"
+                                     Style="{StaticResource ModernTextBoxStyle}"
+                                     Text="{Binding Password, UpdateSourceTrigger=PropertyChanged}"
+                                     KeyDown="LoginInput_KeyDown"
+                                     Visibility="{Binding ShowPassword, Converter={StaticResource BoolToVis}}" />
+
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Content="👁"
+                                    ToolTip="Mostrar / ocultar senha"
+                                    Command="{Binding ToggleShowPasswordCommand}"
+                                    Margin="8,0,0,0"
+                                    Padding="12,8" />
+                        </Grid>
+
+                        <DockPanel Margin="0,2,0,16">
+                            <CheckBox Content="Salvar usuário e senha"
+                                      IsChecked="{Binding RememberCredentials}"
+                                      Foreground="{DynamicResource TextPrimaryBrush}"
+                                      FontFamily="{DynamicResource AppFontFamily}"
+                                      FontSize="12.5"
+                                      VerticalAlignment="Center"
+                                      DockPanel.Dock="Left" />
+                            <Button Style="{StaticResource LinkButtonStyle}"
+                                    Content="Esqueci minha senha"
+                                    Command="{Binding OpenForgotPasswordCommand}"
+                                    HorizontalAlignment="Right"
+                                    DockPanel.Dock="Right" />
+                        </DockPanel>
+
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="Entrar no Sistema"
+                                Command="{Binding LoginCommand}"
+                                IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
+                                Height="40"
+                                Margin="0,0,0,10" />
+
+                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                Content="➕ Criar Novo Cadastro de Usuário"
+                                Command="{Binding OpenRegisterCommand}"
+                                Height="38" />
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- MODO 2: SETUP ADMINISTRADOR INICIAL                       -->
+                    <!-- ========================================================= -->
+                    <StackPanel Visibility="{Binding IsSetupAdminMode, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Primeiro Acesso — Administrador Inicial"
+                                   FontSize="16" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   Margin="0,0,0,4" />
+                        <TextBlock Text="Cadastre o administrador principal do aplicativo. O CPF é obrigatório para segurança e recuperação de senha."
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="12"
+                                   Margin="0,0,0,14" />
+
+                        <TextBlock Text="Nome Completo *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 Text="{Binding FullName, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,10" />
+
+                        <TextBlock Text="Usuário *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,10" />
+
+                        <TextBlock Text="CPF *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 controls:CpfMaskBehavior.IsEnabled="True"
+                                 Text="{Binding Cpf, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,10" />
+
+                        <TextBlock Text="Senha (mín. 4 caracteres) *" Style="{StaticResource FieldLabelStyle}" />
+                        <PasswordBox x:Name="PwdSetup"
+                                     Style="{StaticResource ModernPasswordBoxStyle}"
+                                     PasswordChanged="PwdSetup_PasswordChanged"
+                                     Margin="0,0,0,10" />
+
+                        <TextBlock Text="Confirmar Senha *" Style="{StaticResource FieldLabelStyle}" />
+                        <PasswordBox x:Name="PwdSetupConfirm"
+                                     Style="{StaticResource ModernPasswordBoxStyle}"
+                                     PasswordChanged="PwdSetupConfirm_PasswordChanged"
+                                     Margin="0,0,0,16" />
+
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="🛡️ Criar Administrador e Entrar"
+                                Command="{Binding CreateInitialAdminCommand}"
+                                Height="40" />
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- MODO 3: AUTOCADASTRO DE USUÁRIO                           -->
+                    <!-- ========================================================= -->
+                    <StackPanel Visibility="{Binding IsRegisterMode, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Novo Cadastro de Usuário"
+                                   FontSize="16" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   Margin="0,0,0,12" />
+
+                        <TextBlock Text="Nome Completo *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 Text="{Binding FullName, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,10" />
+
+                        <TextBlock Text="Usuário *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,10" />
+
+                        <TextBlock Text="CPF (opcional — permite recuperar senha)" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 controls:CpfMaskBehavior.IsEnabled="True"
+                                 Text="{Binding Cpf, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,10" />
+
+                        <TextBlock Text="Senha *" Style="{StaticResource FieldLabelStyle}" />
+                        <PasswordBox x:Name="PwdReg"
+                                     Style="{StaticResource ModernPasswordBoxStyle}"
+                                     PasswordChanged="PwdReg_PasswordChanged"
+                                     Margin="0,0,0,10" />
+
+                        <TextBlock Text="Confirmar Senha *" Style="{StaticResource FieldLabelStyle}" />
+                        <PasswordBox x:Name="PwdRegConfirm"
+                                     Style="{StaticResource ModernPasswordBoxStyle}"
+                                     PasswordChanged="PwdRegConfirm_PasswordChanged"
+                                     Margin="0,0,0,16" />
+
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="Concluir Cadastro"
+                                Command="{Binding RegisterUserCommand}"
+                                Height="40"
+                                Margin="0,0,0,8" />
+
+                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                Content="← Voltar ao Login"
+                                Command="{Binding BackToLoginCommand}"
+                                Height="36" />
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- MODO 4: RECUPERAÇÃO — ETAPA 1 (USUÁRIO)                   -->
+                    <!-- ========================================================= -->
+                    <StackPanel Visibility="{Binding IsRecoverStep1, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Recuperação de Senha (1/3)"
+                                   FontSize="16" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock Text="Informe o nome de usuário da conta que deseja recuperar."
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="12.5"
+                                   Margin="0,0,0,12" />
+
+                        <TextBlock Text="Usuário *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 Text="{Binding RecoveryUsername, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,16" />
+
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="Continuar →"
+                                Command="{Binding RecoveryCheckUsernameCommand}"
+                                Height="40"
+                                Margin="0,0,0,8" />
+                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                Content="Cancelar"
+                                Command="{Binding BackToLoginCommand}"
+                                Height="36" />
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- MODO 5: RECUPERAÇÃO — ETAPA 2 (CPF)                       -->
+                    <!-- ========================================================= -->
+                    <StackPanel Visibility="{Binding IsRecoverStep2Cpf, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Confirmação de Identidade (2/3)"
+                                   FontSize="16" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock Text="Digite o CPF vinculado a esta conta. Administradores legados sem CPF podem usar a chave de migração."
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="12.5"
+                                   Margin="0,0,0,12" />
+
+                        <TextBlock Text="CPF *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 controls:CpfMaskBehavior.IsEnabled="True"
+                                 Text="{Binding RecoveryCpf, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,16" />
+
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="Validar CPF →"
+                                Command="{Binding RecoveryVerifyCpfCommand}"
+                                Height="40"
+                                Margin="0,0,0,8" />
+                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                Content="Cancelar"
+                                Command="{Binding BackToLoginCommand}"
+                                Height="36" />
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- MODO 6: RECUPERAÇÃO — ETAPA 2B (VÍNCULO CPF LEGADO)       -->
+                    <!-- ========================================================= -->
+                    <StackPanel Visibility="{Binding IsRecoverStep2BindCpf, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Vincular CPF Obrigatório (2/3)"
+                                   FontSize="16" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock Text="Para concluir a recuperação desta conta de administrador legado, cadastre agora um CPF real e válido."
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="12.5"
+                                   Margin="0,0,0,12" />
+
+                        <TextBlock Text="Novo CPF Válido *" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                                 controls:CpfMaskBehavior.IsEnabled="True"
+                                 Text="{Binding RecoveryNewCpf, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,16" />
+
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="Confirmar CPF →"
+                                Command="{Binding RecoveryBindNewCpfCommand}"
+                                Height="40"
+                                Margin="0,0,0,8" />
+                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                Content="Cancelar"
+                                Command="{Binding BackToLoginCommand}"
+                                Height="36" />
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- MODO 7: RECUPERAÇÃO — ETAPA 3 (NOVA SENHA)                -->
+                    <!-- ========================================================= -->
+                    <StackPanel Visibility="{Binding IsRecoverStep3Password, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Definir Nova Senha (3/3)"
+                                   FontSize="16" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   Margin="0,0,0,12" />
+
+                        <TextBlock Text="Nova Senha (mín. 4 caracteres) *" Style="{StaticResource FieldLabelStyle}" />
+                        <PasswordBox x:Name="PwdRecNew"
+                                     Style="{StaticResource ModernPasswordBoxStyle}"
+                                     PasswordChanged="PwdRecNew_PasswordChanged"
+                                     Margin="0,0,0,10" />
+
+                        <TextBlock Text="Confirmar Nova Senha *" Style="{StaticResource FieldLabelStyle}" />
+                        <PasswordBox x:Name="PwdRecConfirm"
+                                     Style="{StaticResource ModernPasswordBoxStyle}"
+                                     PasswordChanged="PwdRecConfirm_PasswordChanged"
+                                     Margin="0,0,0,16" />
+
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="🔒 Redefinir Senha"
+                                Command="{Binding RecoveryCompleteCommand}"
+                                Height="40"
+                                Margin="0,0,0,8" />
+                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                Content="Cancelar"
+                                Command="{Binding BackToLoginCommand}"
+                                Height="36" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

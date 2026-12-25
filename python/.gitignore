@@ -1,0 +1,31 @@
+# Byte-compiled / cache Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Artefatos de compilação do PyInstaller
+build/
+dist/
+
+# Banco de dados local, imagens das notas, backups e logs de execução (dados pessoais do usuário)
+data/
+images/
+*.db
+*.db-shm
+*.db-wal
+*.bak
+*.log
+*.rar
+*.zip
+
+# Arquivos de sistema / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+

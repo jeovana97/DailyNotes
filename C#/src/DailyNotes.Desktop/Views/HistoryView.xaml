@@ -1,0 +1,416 @@
+<UserControl x:Class="DailyNotes.Desktop.Views.HistoryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:DailyNotes.Desktop.Controls"
+             Background="{DynamicResource WindowBgBrush}"
+             Loaded="UserControl_Loaded">
+
+    <Grid Margin="18,14,18,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ROW 0: CABEÇALHO + FILTROS RÁPIDOS -->
+        <Border Grid.Row="0" Style="{StaticResource CardBorderStyle}" Padding="16,12" Margin="0,0,0,10">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Button Command="{Binding SelectFilterCommand}" CommandParameter="all"
+                            Content="Todos" Padding="12,6" FontSize="12" Margin="0,0,6,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFilterAll}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryFgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Command="{Binding SelectFilterCommand}" CommandParameter="note"
+                            Content="📝 Notas" Padding="12,6" FontSize="12" Margin="0,0,6,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFilterNote}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryFgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Command="{Binding SelectFilterCommand}" CommandParameter="schedule"
+                            Content="⏰ Agendamentos" Padding="12,6" FontSize="12" Margin="0,0,6,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFilterSchedule}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryFgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Command="{Binding SelectFilterCommand}" CommandParameter="task"
+                            Content="✅ Tarefas" Padding="12,6" FontSize="12">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFilterTask}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryFgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </StackPanel>
+
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="📅 Calendário e Histórico de Rotina"
+                               FontSize="19"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="{Binding MonthSummaryLabel}"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ROW 1: NAVEGAÇÃO MENSAL + SALTO POR DATA -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource SidebarBgBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="14,8"
+                Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="◀ Mês Anterior"
+                            Command="{Binding PreviousMonthCommand}"
+                            Padding="11,6" FontSize="12" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource PrimaryButtonStyle}"
+                            Content="📅 Hoje"
+                            Command="{Binding GoToTodayCommand}"
+                            Padding="12,6" FontSize="12" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="Mês Seguinte ▶"
+                            Command="{Binding NextMonthCommand}"
+                            Padding="11,6" FontSize="12" />
+                </StackPanel>
+
+                <TextBlock Grid.Column="1"
+                           Text="{Binding MonthYearLabel}"
+                           FontSize="17"
+                           FontWeight="Bold"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Ir para:"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,0,6,0" />
+                    <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                             controls:DateMaskBehavior.IsEnabled="True"
+                             Text="{Binding JumpDateBr, UpdateSourceTrigger=PropertyChanged}"
+                             Width="106"
+                             Padding="8,5"
+                             ToolTip="DD/MM/AAAA (Atalhos: H, A, O, I, F, Q, W)"
+                             KeyDown="TxtJumpDate_KeyDown" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="Ir"
+                            Command="{Binding JumpToDateCommand}"
+                            Padding="10,5"
+                            FontSize="12"
+                            Margin="6,0,0,0" />
+                    <TextBlock Text="{Binding JumpError}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0"
+                               Visibility="{Binding JumpError, Converter={StaticResource StrToVis}}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ROW 2: SPLIT-VIEW (GRADE MENSAL À ESQUERDA | PAINEL DO DIA + PREVIEW RICO À DIREITA) -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.55*" MinWidth="460" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" MinWidth="330" />
+            </Grid.ColumnDefinitions>
+
+            <!-- GRADE MENSAL DO CALENDÁRIO -->
+            <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Cabeçalho dias da semana -->
+                    <UniformGrid Grid.Row="0" Columns="7" Margin="0,0,0,6">
+                        <TextBlock Text="Dom" HorizontalAlignment="Center" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="Seg" HorizontalAlignment="Center" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="Ter" HorizontalAlignment="Center" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="Qua" HorizontalAlignment="Center" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="Qui" HorizontalAlignment="Center" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="Sex" HorizontalAlignment="Center" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="Sáb" HorizontalAlignment="Center" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                    </UniformGrid>
+
+                    <!-- 42 células (7x6) -->
+                    <ItemsControl Grid.Row="1" ItemsSource="{Binding DayCells}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="7" Rows="6" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="2"
+                                        CornerRadius="8"
+                                        Padding="5,4"
+                                        Opacity="{Binding CellOpacity}"
+                                        Cursor="Hand"
+                                        MouseLeftButtonDown="DayCell_MouseLeftButtonDown">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource SidebarBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushToken}" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+                                                    <Setter Property="BorderThickness" Value="1.5" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource PanelBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                                    <Setter Property="BorderThickness" Value="2" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <!-- Número do dia + badge Hoje -->
+                                        <DockPanel Grid.Row="0" Margin="0,0,0,2" LastChildFill="False">
+                                            <TextBlock DockPanel.Dock="Left"
+                                                       Text="{Binding DayNumber}"
+                                                       FontWeight="Bold"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <Border DockPanel.Dock="Right"
+                                                    Background="{DynamicResource PrimaryBrush}"
+                                                    CornerRadius="4"
+                                                    Padding="4,0"
+                                                    Visibility="{Binding IsToday, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="Hoje" Foreground="White" FontSize="9.5" FontWeight="Bold" />
+                                            </Border>
+                                        </DockPanel>
+
+                                        <!-- Até 3 chips de eventos -->
+                                        <ItemsControl Grid.Row="1" ItemsSource="{Binding VisibleChips}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{Binding AccentHex, Converter={StaticResource HexToBrush}}"
+                                                            CornerRadius="4"
+                                                            Padding="4,1"
+                                                            Margin="0,1,0,1">
+                                                        <TextBlock Text="{Binding ChipText}"
+                                                                   Foreground="White"
+                                                                   FontSize="10"
+                                                                   FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- Indicador +N -->
+                                        <TextBlock Grid.Row="2"
+                                                   Text="{Binding OverflowLabel}"
+                                                   FontSize="9.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource PrimaryBrush}"
+                                                   Visibility="{Binding HasOverflow, Converter={StaticResource BoolToVis}}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Grid>
+            </Border>
+
+            <!-- SPLITTER -->
+            <GridSplitter Grid.Column="1"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          Background="Transparent" />
+
+            <!-- PAINEL DO DIA SELECIONADO + PREVIEW RICO -->
+            <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="14,12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="0.95*" MinHeight="140" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="1.05*" MinHeight="160" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Data por extenso -->
+                    <TextBlock Grid.Row="0"
+                               Text="{Binding SelectedDateLongLabel}"
+                               FontSize="15.5"
+                               FontWeight="Bold"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               Margin="0,0,0,8" />
+
+                    <!-- Ações rápidas do dia -->
+                    <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                Content="📝 Abrir no Diário"
+                                Command="{Binding OpenSelectedDayInDiaryCommand}"
+                                Padding="12,6" FontSize="12" Margin="0,0,6,4" />
+                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                Content="➕ Tarefa neste dia"
+                                Command="{Binding CreateTaskForSelectedDayCommand}"
+                                Padding="12,6" FontSize="12" Margin="0,0,0,4" />
+                    </WrapPanel>
+
+                    <!-- Lista de eventos do dia -->
+                    <Grid Grid.Row="2" Margin="0,0,0,8">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      Visibility="{Binding HasSelectedDayEvents, Converter={StaticResource BoolToVis}}">
+                            <ItemsControl ItemsSource="{Binding SelectedDayEvents}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Command="{Binding DataContext.OpenCalendarEventCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Padding="0"
+                                                HorizontalContentAlignment="Stretch"
+                                                Cursor="Hand"
+                                                Margin="0,0,0,6">
+                                            <Border Background="{DynamicResource SidebarBgBrush}"
+                                                    BorderBrush="{DynamicResource BorderBrushToken}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="8"
+                                                    Padding="10,7">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="4" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Border Grid.Column="0"
+                                                            Background="{Binding AccentHex, Converter={StaticResource HexToBrush}}"
+                                                            CornerRadius="2" />
+
+                                                    <StackPanel Grid.Column="1" Margin="9,0,8,0">
+                                                        <TextBlock FontWeight="Bold"
+                                                                   FontSize="12.5"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}">
+                                                            <Run Text="{Binding Icon, Mode=OneWay}" />
+                                                            <Run Text=" " />
+                                                            <Run Text="{Binding TimeStr, Mode=OneWay}" />
+                                                            <Run Text=" " />
+                                                            <Run Text="{Binding Title, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding Subtitle}"
+                                                                   FontSize="11.5"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                                   Visibility="{Binding Subtitle, Converter={StaticResource StrToVis}}" />
+                                                    </StackPanel>
+
+                                                    <TextBlock Grid.Column="2"
+                                                               Text="▸"
+                                                               VerticalAlignment="Center"
+                                                               FontSize="14"
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                </Grid>
+                                            </Border>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <TextBlock Text="Nenhum registro para o filtro atual neste dia."
+                                   VerticalAlignment="Center"
+                                   HorizontalAlignment="Center"
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Visibility="{Binding HasSelectedDayEvents, Converter={StaticResource InvBoolToVis}}" />
+                    </Grid>
+
+                    <!-- Divisor + cabeçalho do Preview Rico -->
+                    <StackPanel Grid.Row="3" Margin="0,0,0,6">
+                        <Separator Background="{DynamicResource BorderBrushToken}" Margin="0,0,0,6" />
+                        <TextBlock Text="{Binding DiaryPreviewHeader}"
+                                   FontSize="12.5"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </StackPanel>
+
+                    <!-- Preview Rico Somente Leitura da nota do Diário do dia -->
+                    <Grid Grid.Row="4">
+                        <controls:RichNoteEditor x:Name="PreviewEditor"
+                                                 Visibility="{Binding HasSelectedDayDiaryNote, Converter={StaticResource BoolToVis}}" />
+
+                        <Border Background="{DynamicResource SidebarBgBrush}"
+                                BorderBrush="{DynamicResource BorderBrushToken}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14"
+                                Visibility="{Binding HasSelectedDayDiaryNote, Converter={StaticResource InvBoolToVis}}">
+                            <TextBlock Text="Clique em '📝 Abrir no Diário' para criar uma anotação para esta data."
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

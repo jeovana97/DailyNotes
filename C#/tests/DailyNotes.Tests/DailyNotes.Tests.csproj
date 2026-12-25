@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>DailyNotes.Tests</RootNamespace>
+    <AssemblyName>DailyNotes.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DailyNotes.Domain\DailyNotes.Domain.csproj" />
+    <ProjectReference Include="..\..\src\DailyNotes.Application\DailyNotes.Application.csproj" />
+    <ProjectReference Include="..\..\src\DailyNotes.Infrastructure\DailyNotes.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\DailyNotes.Desktop\DailyNotes.Desktop.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+</Project>

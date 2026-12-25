@@ -1,0 +1,493 @@
+<UserControl x:Class="DailyNotes.Desktop.Controls.RichNoteEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <UserControl.Resources>
+        <Style x:Key="ToolbarMiniButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+            <Setter Property="Padding" Value="9,5" />
+            <Setter Property="MinWidth" Value="32" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Margin" Value="0,0,4,4" />
+        </Style>
+
+        <Style x:Key="ToolbarToggleButtonStyle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="{DynamicResource SecondaryButtonBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryButtonFgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushToken}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="MinWidth" Value="32" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,0,4,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SecondaryButtonHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PrimaryBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource PrimaryFgBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Itens do menu suspenso de Espaçamento entre linhas (100% temático) -->
+        <Style x:Key="LineSpacingOptionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="OptBd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="CheckGlyph"
+                                           Grid.Column="0"
+                                           Text="✓"
+                                           FontWeight="Bold"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Left"
+                                           Visibility="Hidden" />
+                                <ContentPresenter Grid.Column="1"
+                                                  HorizontalAlignment="Left"
+                                                  VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="OptBd" Property="Background" Value="{DynamicResource SidebarHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="Tag" Value="Active">
+                                <Setter TargetName="OptBd" Property="Background" Value="{DynamicResource PrimaryBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource PrimaryFgBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="Tag" Value="Active" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="OptBd" Property="Background" Value="{DynamicResource PrimaryHoverBrush}" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- BARRA DE FORMATAÇÃO RICA (oculta em modo Somente Leitura) -->
+        <Border x:Name="FormattingToolbarBorder"
+                Grid.Row="0"
+                Background="{DynamicResource PanelBgBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="10,7,10,3"
+                Margin="0,0,0,8">
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Histórico e Recortar -->
+                <Button x:Name="BtnUndo" Style="{StaticResource ToolbarMiniButtonStyle}" Content="↩️" ToolTip="Desfazer (Ctrl+Z)" Click="BtnUndo_Click" />
+                <Button x:Name="BtnRedo" Style="{StaticResource ToolbarMiniButtonStyle}" Content="↪️" ToolTip="Refazer (Ctrl+Y)" Click="BtnRedo_Click" />
+                <Button x:Name="BtnCut" Style="{StaticResource ToolbarMiniButtonStyle}" Content="✂️" ToolTip="Recortar (Ctrl+X)" Click="BtnCut_Click" />
+
+                <Border Width="1" Height="22" Background="{DynamicResource BorderBrushToken}" Margin="4,0,8,4" />
+
+                <!-- Fonte e Tamanho -->
+                <ComboBox x:Name="CboFontFamily"
+                          Style="{StaticResource ToolbarComboBoxStyle}"
+                          Width="150"
+                          Margin="0,0,4,4"
+                          ToolTip="Família da fonte"
+                          SelectionChanged="CboFontFamily_SelectionChanged" />
+
+                <ComboBox x:Name="CboFontSize"
+                          Style="{StaticResource ToolbarComboBoxStyle}"
+                          Width="66"
+                          Margin="0,0,6,4"
+                          ToolTip="Tamanho da fonte"
+                          SelectionChanged="CboFontSize_SelectionChanged" />
+
+                <!-- Estilos B / I / U / S -->
+                <ToggleButton x:Name="BtnBold" Style="{StaticResource ToolbarToggleButtonStyle}" Content="B" FontWeight="Bold" ToolTip="Negrito (Ctrl+B)" Click="BtnBold_Click" />
+                <ToggleButton x:Name="BtnItalic" Style="{StaticResource ToolbarToggleButtonStyle}" Content="I" FontStyle="Italic" FontWeight="SemiBold" ToolTip="Itálico (Ctrl+I)" Click="BtnItalic_Click" />
+                <ToggleButton x:Name="BtnUnderline" Style="{StaticResource ToolbarToggleButtonStyle}" ToolTip="Sublinhado (Ctrl+U)" Click="BtnUnderline_Click">
+                    <TextBlock Text="U" TextDecorations="Underline" FontWeight="SemiBold" />
+                </ToggleButton>
+                <ToggleButton x:Name="BtnStrike" Style="{StaticResource ToolbarToggleButtonStyle}" ToolTip="Riscado" Click="BtnStrike_Click">
+                    <TextBlock Text="S" TextDecorations="Strikethrough" FontWeight="SemiBold" />
+                </ToggleButton>
+
+                <!-- Cor do texto (paleta rápida + cor automática + seletor personalizado) -->
+                <Grid Margin="0,0,4,4">
+                    <ToggleButton x:Name="BtnTextColor"
+                                  Margin="0"
+                                  Padding="8,3"
+                                  ToolTip="Cor do texto">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton" BasedOn="{StaticResource ToolbarToggleButtonStyle}">
+                                <Style.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter Property="IsHitTestVisible" Value="False" />
+                                        <Setter Property="ToolTipService.IsEnabled" Value="False" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ToggleButton.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="A"
+                                           FontWeight="Bold"
+                                           FontSize="12.5"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,-1,0,0" />
+                                <Border x:Name="TextColorIndicatorBar"
+                                        Width="14"
+                                        Height="3"
+                                        CornerRadius="1.5"
+                                        Background="#DC2626"
+                                        Margin="0,1,0,0" />
+                            </StackPanel>
+                            <Path Data="M 0,0 L 3.5,3.5 L 7,0"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                  StrokeThickness="1.4"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  VerticalAlignment="Center"
+                                  Margin="4,0,0,0"
+                                  Opacity="0.8" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <Popup x:Name="TextColorPopup"
+                           PlacementTarget="{Binding ElementName=BtnTextColor}"
+                           Placement="Bottom"
+                           HorizontalOffset="-4"
+                           VerticalOffset="3"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           PopupAnimation="Fade"
+                           PreviewKeyDown="TextColorPopup_PreviewKeyDown"
+                           IsOpen="{Binding IsChecked, ElementName=BtnTextColor, Mode=TwoWay}">
+                        <Border Background="{DynamicResource PanelBgBrush}"
+                                BorderBrush="{DynamicResource BorderBrushToken}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="8"
+                                Margin="4,0,4,8"
+                                Width="186">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="12"
+                                                  ShadowDepth="2"
+                                                  Opacity="0.18"
+                                                  Color="#000000" />
+                            </Border.Effect>
+                            <StackPanel>
+                                <TextBlock Text="Cor do texto"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="2,0,2,6" />
+
+                                <UniformGrid Columns="5" Margin="0,0,0,6">
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#DC2626" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Vermelho" Click="BtnTextColorPreset_Click" CommandParameter="#DC2626" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#EA580C" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Laranja" Click="BtnTextColorPreset_Click" CommandParameter="#EA580C" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#D97706" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Âmbar" Click="BtnTextColorPreset_Click" CommandParameter="#D97706" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#16A34A" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Verde" Click="BtnTextColorPreset_Click" CommandParameter="#16A34A" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#0D9488" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Verde-água" Click="BtnTextColorPreset_Click" CommandParameter="#0D9488" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#2563EB" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Azul" Click="BtnTextColorPreset_Click" CommandParameter="#2563EB" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#4F46E5" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Índigo" Click="BtnTextColorPreset_Click" CommandParameter="#4F46E5" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#7C3AED" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Roxo" Click="BtnTextColorPreset_Click" CommandParameter="#7C3AED" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#DB2777" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Rosa" Click="BtnTextColorPreset_Click" CommandParameter="#DB2777" />
+                                    <Button Width="26" Height="26" Margin="2" Padding="0" Cursor="Hand" Background="#64748B" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" ToolTip="Cinza" Click="BtnTextColorPreset_Click" CommandParameter="#64748B" />
+                                </UniformGrid>
+
+                                <Border Height="1" Background="{DynamicResource BorderBrushToken}" Margin="2,2,2,4" />
+
+                                <Button Style="{StaticResource LineSpacingOptionButtonStyle}"
+                                        Content="Cor automática do tema"
+                                        Click="BtnTextColorAuto_Click" />
+                                <Button Style="{StaticResource LineSpacingOptionButtonStyle}"
+                                        Content="Mais cores..."
+                                        Click="BtnTextColorCustom_Click" />
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                </Grid>
+
+                <Border Width="1" Height="22" Background="{DynamicResource BorderBrushToken}" Margin="4,0,8,4" />
+
+                <!-- Listas Multiníveis, Recuos e Espaçamento entre linhas -->
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="1." FontWeight="Bold" ToolTip="Lista Numerada Multinível" Click="BtnNumberedList_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="•" FontWeight="Bold" FontSize="15" ToolTip="Lista com Marcadores Multinível" Click="BtnBulletList_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="⇤" ToolTip="Diminuir Recuo (parágrafo ou lista)" Click="BtnOutdentList_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="⇥" ToolTip="Aumentar Recuo (parágrafo ou lista)" Click="BtnIndentList_Click" />
+
+                <!-- Espaçamento entre linhas (compacto, ícone vetorial + menu suspenso temático) -->
+                <Grid Margin="0,0,4,4">
+                    <ToggleButton x:Name="BtnLineSpacing"
+                                  Margin="0"
+                                  Padding="8,4"
+                                  ToolTip="Espaçamento entre linhas">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton" BasedOn="{StaticResource ToolbarToggleButtonStyle}">
+                                <Style.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter Property="IsHitTestVisible" Value="False" />
+                                        <Setter Property="ToolTipService.IsEnabled" Value="False" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ToggleButton.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- Ícone vetorial estilo Word: seta vertical dupla + 3 linhas -->
+                            <Canvas Width="16" Height="14" VerticalAlignment="Center">
+                                <Path Data="M 3.2,2.2 L 3.2,11.8 M 1.1,4.3 L 3.2,2.0 L 5.3,4.3 M 1.1,9.7 L 3.2,12.0 L 5.3,9.7"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                      StrokeThickness="1.35"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                                <Path Data="M 8.0,2.8 L 15.2,2.8 M 8.0,7.0 L 15.2,7.0 M 8.0,11.2 L 15.2,11.2"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                      StrokeThickness="1.45"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                            <TextBlock x:Name="TxtLineSpacingValue"
+                                       Text="1,0"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Margin="5,0,4,0" />
+                            <Path Data="M 0,0 L 3.5,3.5 L 7,0"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                  StrokeThickness="1.4"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  VerticalAlignment="Center"
+                                  Opacity="0.8" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <Popup x:Name="LineSpacingPopup"
+                           PlacementTarget="{Binding ElementName=BtnLineSpacing}"
+                           Placement="Bottom"
+                           HorizontalOffset="-4"
+                           VerticalOffset="3"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           PopupAnimation="Fade"
+                           PreviewKeyDown="LineSpacingPopup_PreviewKeyDown"
+                           IsOpen="{Binding IsChecked, ElementName=BtnLineSpacing, Mode=TwoWay}">
+                        <Border Background="{DynamicResource PanelBgBrush}"
+                                BorderBrush="{DynamicResource BorderBrushToken}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="5"
+                                Margin="4,0,4,8"
+                                MinWidth="182">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="12"
+                                                  ShadowDepth="2"
+                                                  Opacity="0.18"
+                                                  Color="#000000" />
+                            </Border.Effect>
+                            <StackPanel>
+                                <TextBlock Text="Espaçamento entre linhas"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="8,3,8,5" />
+
+                                <Button x:Name="BtnSpacing10" Style="{StaticResource LineSpacingOptionButtonStyle}" Content="Simples (1,0)" Click="BtnLineSpacingOption_Click" CommandParameter="1.0" />
+                                <Button x:Name="BtnSpacing115" Style="{StaticResource LineSpacingOptionButtonStyle}" Content="1,15" Click="BtnLineSpacingOption_Click" CommandParameter="1.15" />
+                                <Button x:Name="BtnSpacing15" Style="{StaticResource LineSpacingOptionButtonStyle}" Content="1,5" Click="BtnLineSpacingOption_Click" CommandParameter="1.5" />
+                                <Button x:Name="BtnSpacing20" Style="{StaticResource LineSpacingOptionButtonStyle}" Content="Duplo (2,0)" Click="BtnLineSpacingOption_Click" CommandParameter="2.0" />
+                                <Button x:Name="BtnSpacing25" Style="{StaticResource LineSpacingOptionButtonStyle}" Content="2,5" Click="BtnLineSpacingOption_Click" CommandParameter="2.5" />
+                                <Button x:Name="BtnSpacing30" Style="{StaticResource LineSpacingOptionButtonStyle}" Content="Triplo (3,0)" Click="BtnLineSpacingOption_Click" CommandParameter="3.0" />
+
+                                <Border Height="1"
+                                        Background="{DynamicResource BorderBrushToken}"
+                                        Margin="6,4" />
+
+                                <Button x:Name="BtnSpacingCustom"
+                                        Style="{StaticResource LineSpacingOptionButtonStyle}"
+                                        Content="Personalizado..."
+                                        Click="BtnLineSpacingCustom_Click" />
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                </Grid>
+
+                <Border Width="1" Height="22" Background="{DynamicResource BorderBrushToken}" Margin="4,0,8,4" />
+
+                <!-- Conversão de Caixa, XML, SQL, Imagem e Atalhos -->
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="🔠 MAIÚSC." ToolTip="Converter seleção para MAIÚSCULAS" Click="BtnUpper_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="🔡 minúsc." ToolTip="Converter seleção para minúsculas" Click="BtnLower_Click" />
+
+                <Border Width="1" Height="22" Background="{DynamicResource BorderBrushToken}" Margin="4,0,8,4" />
+
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="&lt;/&gt; XML" ToolTip="Formatar e colorir XML" Click="BtnFormatXml_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="🗄️ SQL" ToolTip="Formatar Oracle SQL (Consolas + cores)" Click="BtnFormatSql_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="🎨" ToolTip="Limpar cores de sintaxe" Click="BtnClearSyntaxColors_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="🖼️ Imagem" ToolTip="Inserir imagem do computador (ou cole com Ctrl+V)" Click="BtnInsertImage_Click" />
+
+                <Border Width="1" Height="22" Background="{DynamicResource BorderBrushToken}" Margin="4,0,8,4" />
+
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="🕒 F5" ToolTip="Inserir data e hora atual (F5)" Click="BtnInsertDateTime_Click" />
+                <Button Style="{StaticResource ToolbarMiniButtonStyle}" Content="🔍 Ctrl+F" ToolTip="Localizar dentro da nota (Ctrl+F)" Click="BtnToggleFind_Click" />
+            </WrapPanel>
+        </Border>
+
+        <!-- BARRA INTERNA DE PESQUISA NA NOTA (Ctrl+F) -->
+        <Border x:Name="FindBarBorder"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                Background="{DynamicResource SidebarBgBrush}"
+                BorderBrush="{DynamicResource PrimaryBrush}"
+                BorderThickness="1.2"
+                CornerRadius="8"
+                Padding="10,6"
+                Margin="0,0,0,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" MaxWidth="360" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="🔍 Localizar na nota:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,8,0" />
+                <TextBox x:Name="TxtFindQuery"
+                         Grid.Column="1"
+                         Style="{StaticResource ModernTextBoxStyle}"
+                         Padding="8,5"
+                         TextChanged="TxtFindQuery_TextChanged"
+                         PreviewKeyDown="TxtFindQuery_PreviewKeyDown" />
+                <TextBlock x:Name="TxtFindCounter"
+                           Grid.Column="2"
+                           Text="0 de 0"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           FontWeight="SemiBold"
+                           FontSize="12"
+                           Margin="10,0,8,0" />
+                <Button Grid.Column="3" Style="{StaticResource SecondaryButtonStyle}" Content="▲" ToolTip="Ocorrência anterior (Shift+F3)" Padding="9,4" Margin="0,0,4,0" Click="BtnFindPrev_Click" />
+                <Button Grid.Column="4" Style="{StaticResource SecondaryButtonStyle}" Content="▼" ToolTip="Próxima ocorrência (F3 / Enter)" Padding="9,4" Click="BtnFindNext_Click" />
+                <Button Grid.Column="6" Style="{StaticResource SecondaryButtonStyle}" Content="✕" ToolTip="Fechar busca (Esc)" Padding="9,4" Click="BtnFindClose_Click" />
+            </Grid>
+        </Border>
+
+        <!-- EDITOR RICO (WPF RichTextBox com FlowDocument montado off-tree) -->
+        <Border x:Name="EditorHostBorder"
+                Grid.Row="2"
+                Background="{DynamicResource PanelBgBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="2"
+                PreviewMouseLeftButtonDown="EditorHostBorder_PreviewMouseLeftButtonDown"
+                PreviewMouseMove="EditorHostBorder_PreviewMouseMove"
+                PreviewMouseLeftButtonUp="EditorHostBorder_PreviewMouseLeftButtonUp"
+                LostMouseCapture="EditorHostBorder_LostMouseCapture">
+            <Grid>
+                <RichTextBox x:Name="EditorBox"
+                             Background="Transparent"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
+                             CaretBrush="{DynamicResource TextPrimaryBrush}"
+                             SelectionBrush="{DynamicResource EditorSelectionBgBrush}"
+                             BorderThickness="0"
+                             AllowDrop="True"
+                             VerticalScrollBarVisibility="Auto"
+                             HorizontalScrollBarVisibility="Disabled"
+                             AcceptsReturn="True"
+                             AcceptsTab="True"
+                             IsUndoEnabled="False"
+                             FontFamily="{DynamicResource NoteFontFamily}"
+                             FontSize="{DynamicResource NoteFontSize}"
+                             PreviewKeyDown="EditorBox_PreviewKeyDown"
+                             PreviewDragEnter="EditorBox_PreviewDragOver"
+                             PreviewDragOver="EditorBox_PreviewDragOver"
+                             PreviewDrop="EditorBox_PreviewDrop"
+                             TextChanged="EditorBox_TextChanged"
+                             SelectionChanged="EditorBox_SelectionChanged"
+                             ContextMenuOpening="EditorBox_ContextMenuOpening" />
+
+                <!-- Popup Flutuante de Sugestões (Ctrl+Space) -->
+                <Popup x:Name="AssistPopup"
+                       PlacementTarget="{Binding ElementName=EditorBox}"
+                       Placement="Relative"
+                       StaysOpen="False"
+                       AllowsTransparency="True">
+                    <Border Background="{DynamicResource PanelBgBrush}"
+                            BorderBrush="{DynamicResource PrimaryBrush}"
+                            BorderThickness="1.5"
+                            CornerRadius="8"
+                            Padding="4"
+                            MinWidth="240"
+                            MaxWidth="440">
+                        <StackPanel>
+                            <TextBlock Text="💡 Sugestões (Enter/Tab para aplicar • Esc fecha)"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       Margin="6,3,6,4" />
+                            <ListBox x:Name="LstAssistSuggestions"
+                                     MaxHeight="220"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     DisplayMemberPath="DisplayText"
+                                     MouseDoubleClick="LstAssistSuggestions_MouseDoubleClick"
+                                     PreviewKeyDown="LstAssistSuggestions_PreviewKeyDown" />
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,0 +1,364 @@
+<Window x:Class="DailyNotes.Desktop.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:DailyNotes.Desktop.Controls"
+        xmlns:views="clr-namespace:DailyNotes.Desktop.Views"
+        xmlns:vm="clr-namespace:DailyNotes.Desktop.ViewModels"
+        Title="{Binding WindowTitle}"
+        Icon="pack://application:,,,/AnotacoesInteligente;component/Assets/icon.ico"
+        Width="1240"
+        Height="780"
+        MinWidth="1050"
+        MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource WindowBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{DynamicResource AppFontFamily}"
+        FontSize="{DynamicResource AppFontSize}">
+
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type vm:DiaryViewModel}">
+            <views:DiaryView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:NotesViewModel}">
+            <views:NotesView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:SearchViewModel}">
+            <views:SearchView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:SchedulesViewModel}">
+            <views:SchedulesView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:HistoryViewModel}">
+            <views:HistoryView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:ImportViewModel}">
+            <views:ImportView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:UsersViewModel}">
+            <views:UsersView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:SettingsViewModel}">
+            <views:SettingsView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:ModulePlaceholderViewModel}">
+            <views:ModulePlaceholderView />
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <!-- TELA DE LOGIN (antes da autenticação) -->
+        <views:LoginView DataContext="{Binding LoginViewModel}"
+                         Visibility="{Binding DataContext.IsAuthenticated, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource InvBoolToVis}}" />
+
+        <!-- SHELL PRINCIPAL (após autenticação) -->
+        <Grid Visibility="{Binding IsAuthenticated, Converter={StaticResource BoolToVis}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- BARRA LATERAL RECOLHÍVEL -->
+            <Border Grid.Column="0"
+                    Width="{Binding SidebarWidth}"
+                    Background="{DynamicResource SidebarBgBrush}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="0,0,1,0">
+                <DockPanel LastChildFill="True">
+
+                    <!-- Cabeçalho + Botão Recolher -->
+                    <Grid DockPanel.Dock="Top" Margin="12,14,12,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}">
+                            <Image Source="pack://application:,,,/AnotacoesInteligente;component/Assets/icon.png"
+                                   Width="32" Height="32"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   Margin="0,0,10,0" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Anotações" FontWeight="Bold" FontSize="14.5" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Inteligente" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Button Grid.Column="1"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Content="{Binding CollapseButtonIcon}"
+                                Command="{Binding ToggleSidebarCommand}"
+                                ToolTip="Recolher / Expandir barra lateral"
+                                Width="34" Height="32"
+                                Padding="0"
+                                HorizontalAlignment="Center" />
+                    </Grid>
+
+                    <!-- Badge Base de Testes -->
+                    <Border DockPanel.Dock="Top"
+                            Style="{StaticResource DevBadgeBorderStyle}"
+                            Margin="12,0,12,10"
+                            HorizontalAlignment="Stretch"
+                            Visibility="{Binding IsDevMode, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="🧪 Base de Testes"
+                                   Foreground="White"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Center"
+                                   Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                    </Border>
+
+                    <!-- Rodapé Fixo (ordem oficial: Versão → Atalhos → Novidades → Verificar Atualização) -->
+                    <StackPanel DockPanel.Dock="Bottom" Margin="10,8,10,12">
+                        <Separator Background="{DynamicResource BorderBrushToken}" Margin="2,0,2,8" />
+
+                        <TextBlock Text="{Binding VersionFooterText}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,6"
+                                   Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+
+                        <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                Command="{Binding OpenShortcutsCommand}"
+                                ToolTip="Atalhos do Sistema">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="⌨" FontSize="15" Width="26" TextAlignment="Center" />
+                                <TextBlock Text="Atalhos"
+                                           Margin="8,0,0,0"
+                                           Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                Command="{Binding OpenWhatsNewCommand}"
+                                ToolTip="Novidades da Versão">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="✨" FontSize="15" Width="26" TextAlignment="Center" />
+                                <TextBlock Text="Novidades"
+                                           Margin="8,0,0,0"
+                                           Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                Command="{Binding OpenUpdateCheckCommand}"
+                                ToolTip="Verificar Atualização">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="🔄" FontSize="15" Width="26" TextAlignment="Center" />
+                                <TextBlock Text="Verificar Atualização"
+                                           Margin="8,0,0,0"
+                                           Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Conteúdo Rolável da Sidebar (Card do Usuário + Menus) -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="10,0,10,8">
+                            <!-- Card do Usuário -->
+                            <Border x:Name="UserProfileCardBorder"
+                                    Background="{DynamicResource PanelBgBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushToken}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Margin="0,0,0,12">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Padding" Value="10" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                                <Setter Property="Padding" Value="4,6" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel>
+                                    <Grid VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Button x:Name="BtnProfileAvatar"
+                                                Command="{Binding OpenProfileSettingsCommand}"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Padding="0"
+                                                Cursor="Hand"
+                                                VerticalAlignment="Center"
+                                                ToolTip="Alterar foto de perfil (Configurações)">
+                                            <Button.Style>
+                                                <Style TargetType="Button">
+                                                    <Setter Property="Grid.Column" Value="0" />
+                                                    <Setter Property="Grid.ColumnSpan" Value="1" />
+                                                    <Setter Property="HorizontalAlignment" Value="Left" />
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <ContentPresenter HorizontalAlignment="Center"
+                                                                                  VerticalAlignment="Center" />
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter Property="Opacity" Value="0.86" />
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                                            <Setter Property="Grid.ColumnSpan" Value="2" />
+                                                            <Setter Property="HorizontalAlignment" Value="Center" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                            <Viewbox Stretch="Uniform"
+                                                     StretchDirection="DownOnly"
+                                                     HorizontalAlignment="Center"
+                                                     VerticalAlignment="Center">
+                                                <controls:CircularAvatarControl x:Name="SidebarAvatarControl"
+                                                                                PhotoPath="{Binding ProfilePhotoPath}"
+                                                                                Initials="{Binding UserInitials}"
+                                                                                AvatarSize="{Binding AvatarSize}" />
+                                            </Viewbox>
+                                        </Button>
+
+                                        <StackPanel Grid.Column="1"
+                                                    Margin="10,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}">
+                                            <TextBlock Text="{Binding UserFullName}"
+                                                       FontWeight="Bold"
+                                                       FontSize="13"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxWidth="140"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <TextBlock Text="{Binding UserRoleLabel}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel Margin="0,8,0,0"
+                                                Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}">
+                                        <Button Style="{StaticResource LinkButtonStyle}"
+                                                Content="{Binding UserCpfLabel}"
+                                                Command="{Binding OpenRegisterCpfCommand}"
+                                                HorizontalAlignment="Left"
+                                                FontSize="11.5"
+                                                Margin="0,0,0,6" />
+
+                                        <UniformGrid Columns="2" Margin="0,2,0,4">
+                                            <Button Style="{StaticResource SecondaryButtonStyle}"
+                                                    Content="🔑 Senha"
+                                                    Command="{Binding OpenChangePasswordCommand}"
+                                                    Padding="6,5" FontSize="11.5" Margin="0,0,3,0" />
+                                            <Button Style="{StaticResource SecondaryButtonStyle}"
+                                                    Content="🚪 Sair"
+                                                    Command="{Binding LogoutCommand}"
+                                                    Padding="6,5" FontSize="11.5" Margin="3,0,0,0" />
+                                        </UniformGrid>
+
+                                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                                Content="🔄 Trocar Usuário"
+                                                Command="{Binding OpenSwitchUserCommand}"
+                                                Padding="8,5" FontSize="11.5" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Itens de Navegação (8 menus oficiais) -->
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=diary}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="diary"
+                                    ToolTip="Diário do Dia">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="📝" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Diário do Dia" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=notes}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="notes"
+                                    ToolTip="Notas &amp; Pastas">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="📁" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Notas &amp; Pastas" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=schedules}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="schedules"
+                                    ToolTip="Agendamentos &amp; Tarefas">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="⏰" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Agendamentos" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=search}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="search"
+                                    ToolTip="Pesquisa Avançada">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="🔍" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Pesquisa Avançada" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=history}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="history"
+                                    ToolTip="Histórico &amp; Calendário">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="📅" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Histórico &amp; Calendário" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=import}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="import"
+                                    ToolTip="Importar Documentos">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="📥" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Importar" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=settings}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="settings"
+                                    ToolTip="Configurações &amp; Backup">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="⚙️" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Configurações" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="{Binding CurrentSectionKey, Converter={StaticResource ActiveTag}, ConverterParameter=users}"
+                                    Command="{Binding NavigateCommand}" CommandParameter="users"
+                                    ToolTip="Gerenciar Usuários"
+                                    Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="👥" FontSize="16" Width="26" TextAlignment="Center" />
+                                    <TextBlock Text="Gerenciar Usuários" Margin="8,0,0,0" Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource InvBoolToVis}}" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <!-- ÁREA DE CONTEÚDO PRINCIPAL -->
+            <ContentControl Grid.Column="1" Content="{Binding CurrentViewModel}" />
+        </Grid>
+    </Grid>
+</Window>

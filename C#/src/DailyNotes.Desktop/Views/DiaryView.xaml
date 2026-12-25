@@ -1,0 +1,168 @@
+<UserControl x:Class="DailyNotes.Desktop.Views.DiaryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:DailyNotes.Desktop.Controls"
+             Background="{DynamicResource WindowBgBrush}">
+    <Grid Margin="18,14,18,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- BARRA 1: NAVEGAÇÃO POR DATA E SELETOR DE USUÁRIO -->
+        <Border Grid.Row="0" Style="{StaticResource CardBorderStyle}" Padding="14,10" Margin="0,0,0,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Botões de Navegação -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="⏮"
+                            ToolTip="Ir para a anotação anterior existente"
+                            IsEnabled="{Binding HasPreviousNote}"
+                            Command="{Binding GoToPreviousNoteCommand}"
+                            Padding="9,6" Margin="0,0,4,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="◀ Anterior"
+                            Command="{Binding PreviousDayCommand}"
+                            Padding="11,6" Margin="0,0,4,0" />
+                    <Button Style="{StaticResource PrimaryButtonStyle}"
+                            Content="📅 Hoje"
+                            Command="{Binding GoToTodayCommand}"
+                            Padding="12,6" Margin="0,0,4,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="Próximo ▶"
+                            Command="{Binding NextDayCommand}"
+                            Padding="11,6" Margin="0,0,4,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="⏭"
+                            ToolTip="Ir para a próxima anotação existente"
+                            IsEnabled="{Binding HasNextNote}"
+                            Command="{Binding GoToNextNoteCommand}"
+                            Padding="9,6" Margin="0,0,10,0" />
+
+                    <DatePicker SelectedDate="{Binding SelectedDateTime, Mode=TwoWay}"
+                                MinWidth="138"
+                                MaxWidth="190"
+                                VerticalAlignment="Center"
+                                ToolTip="Escolher data diretamente" />
+                </StackPanel>
+
+                <!-- Data por extenso em destaque -->
+                <TextBlock Grid.Column="1"
+                           Text="{Binding FormattedLongDate}"
+                           FontFamily="{DynamicResource AppFontFamily}"
+                           FontSize="16"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="12,0" />
+
+                <!-- Seletor de Usuário (somente Admin autorizado) -->
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding CanSelectOtherUsers, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="Diário de:"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               FontWeight="SemiBold"
+                               FontSize="12.5"
+                               Margin="0,0,6,0" />
+                    <ComboBox ItemsSource="{Binding AvailableUsers}"
+                              SelectedItem="{Binding SelectedTargetUser}"
+                              DisplayMemberPath="FullName"
+                              Width="165"
+                              Padding="8,5" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- BARRA 2: AÇÕES RÁPIDAS + AUTOSAVE -->
+        <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="12,7" Margin="0,0,0,8">
+            <DockPanel LastChildFill="False">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Left">
+                    <Button Style="{StaticResource PrimaryButtonStyle}"
+                            Content="💾 Salvar"
+                            ToolTip="Salvar agora (Ctrl+S)"
+                            Command="{Binding SaveCommand}"
+                            Padding="13,6" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="🔍 Buscar"
+                            Command="{Binding NavigateToModuleCommand}" CommandParameter="search"
+                            Padding="11,6" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="📅 Histórico"
+                            Command="{Binding NavigateToModuleCommand}" CommandParameter="history"
+                            Padding="11,6" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="📥 Importar"
+                            Command="{Binding NavigateToModuleCommand}" CommandParameter="import"
+                            Padding="11,6" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="📤 Exportar TXT"
+                            Command="{Binding ExportTxtCommand}"
+                            Padding="11,6" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="🖨️ Imprimir"
+                            Command="{Binding PrintDiaryCommand}"
+                            Padding="11,6" />
+                </WrapPanel>
+
+                <CheckBox Content="Salvar automaticamente (5s)"
+                          IsChecked="{Binding AutoSaveEnabled}"
+                          Foreground="{DynamicResource TextPrimaryBrush}"
+                          FontWeight="SemiBold"
+                          FontSize="12.5"
+                          Margin="10,0,0,0"
+                          VerticalAlignment="Center"
+                          DockPanel.Dock="Right" />
+            </DockPanel>
+        </Border>
+
+        <!-- ÁREA PRINCIPAL: RICH NOTE EDITOR REUTILIZÁVEL -->
+        <controls:RichNoteEditor x:Name="NoteEditor" Grid.Row="2" />
+
+        <!-- BARRA DE STATUS -->
+        <Border Grid.Row="3"
+                Background="{DynamicResource SidebarBgBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,6"
+                Margin="0,8,0,0">
+            <DockPanel>
+                <TextBlock Text="{Binding SaveStatusLabel}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"
+                           DockPanel.Dock="Left" />
+
+                <Button Style="{StaticResource LinkButtonStyle}"
+                        Content="{Binding SpellStatusLabel}"
+                        ToolTip="Clique para ativar / desativar o corretor ortográfico"
+                        FontSize="12"
+                        Margin="16,0,0,0"
+                        VerticalAlignment="Center"
+                        Click="BtnToggleSpellCheck_Click"
+                        DockPanel.Dock="Left" />
+
+                <TextBlock Text="{Binding MetricsLabel}"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           HorizontalAlignment="Right"
+                           DockPanel.Dock="Right" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

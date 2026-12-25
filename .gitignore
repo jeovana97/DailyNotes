@@ -1,31 +1,65 @@
-# Byte-compiled / cache Python
-__pycache__/
+# ==============================================================================
+# Anotações Inteligente — .gitignore oficial (C# / .NET 10 + Histórico Python)
+# Garante que bancos de dados pessoais, imagens, backups, logs e artefatos de
+# compilação/publicação NUNCA sejam enviados ao GitHub.
+# ==============================================================================
+
+# Artefatos de compilação e publicação C# / .NET
+**/bin/
+**/obj/
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+TestResults/
+coverage/
+C#/publish/
+publish/
+
+# Artefatos de compilação e cache Python (versão histórica)
+**/__pycache__/
 *.py[cod]
 *$py.class
-
-# Ambientes virtuais
 .venv/
 venv/
 env/
+python/build/
+python/dist/
 
-# Artefatos de compilação do PyInstaller
-build/
-dist/
-
-# Banco de dados local, imagens das notas, backups e logs de execução (dados pessoais do usuário)
-data/
-images/
-*.db
-*.db-shm
-*.db-wal
-*.bak
-*.log
-*.rar
-*.zip
-
-# Arquivos de sistema / IDE
-.DS_Store
-Thumbs.db
+# IDEs e editores
+.vs/
 .vscode/
 .idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+.DS_Store
+Thumbs.db
 
+# Dados pessoais do usuário, bancos SQLite, backups, imagens e logs (OBRIGATÓRIO)
+backups/
+**/backups/
+dev-data/
+**/dev-data/
+data/
+**/data/
+images/
+**/images/
+logs/
+**/logs/
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.log
+*.zip
+*.rar
+*.7z

@@ -1,0 +1,35 @@
+<Window x:Class="DailyNotes.Desktop.Views.Dialogs.MoveNoteDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Mover Nota de Pasta"
+        Width="480"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{DynamicResource AppFontFamily}">
+    <Border Style="{StaticResource CardBorderStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock x:Name="TxtHeader" Text="📂 Mover Nota de Pasta" FontSize="17" FontWeight="Bold" Margin="0,0,0,6" />
+            <TextBlock x:Name="TxtNoteTitle" Foreground="{DynamicResource TextMutedBrush}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14" />
+
+            <TextBlock Text="Pasta de Destino" Style="{StaticResource FieldLabelStyle}" />
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="CboDestination" DisplayMemberPath="DisplayLabel" Padding="8,6" />
+                <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}" Content="📁+ Nova"
+                        ToolTip="Criar nova pasta agora"
+                        Click="BtnNewFolder_Click" Margin="8,0,0,0" Padding="10,6" />
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="Cancelar" Click="BtnCancel_Click" Margin="0,0,8,0" />
+                <Button Style="{StaticResource PrimaryButtonStyle}" Content="📂 Mover Nota" Click="BtnConfirm_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

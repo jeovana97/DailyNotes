@@ -1,0 +1,154 @@
+<UserControl x:Class="DailyNotes.Desktop.Views.UsersView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:DailyNotes.Desktop.Controls"
+             Background="{DynamicResource WindowBgBrush}">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Cabeçalho -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,18">
+            <StackPanel DockPanel.Dock="Left">
+                <TextBlock Text="👥 Gerenciar Usuários"
+                           FontFamily="{DynamicResource AppFontFamily}"
+                           FontSize="22"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Text="{Binding TotalUsersCount, StringFormat='Total de {0} usuário(s) cadastrado(s) • Somente Administradores'}"
+                           FontFamily="{DynamicResource AppFontFamily}"
+                           FontSize="12.5"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Margin="0,3,0,0" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right">
+                <Button Style="{StaticResource SecondaryButtonStyle}"
+                        Content="🔄 Atualizar"
+                        Command="{Binding RefreshCommand}"
+                        Margin="0,0,10,0" />
+                <Button Style="{StaticResource PrimaryButtonStyle}"
+                        Content="➕ Cadastrar Novo Usuário"
+                        Command="{Binding CreateUserCommand}" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Barra de Busca -->
+        <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="14,12" Margin="0,0,0,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="🔍 Filtrar:" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           FontWeight="SemiBold"
+                           Margin="0,0,10,0" />
+                <TextBox Grid.Column="1"
+                         Style="{StaticResource ModernTextBoxStyle}"
+                         Text="{Binding SearchFilter, UpdateSourceTrigger=PropertyChanged}" />
+            </Grid>
+        </Border>
+
+        <!-- Lista Virtualizada de Usuários -->
+        <ListBox Grid.Row="2"
+                 ItemsSource="{Binding FilteredUsers}"
+                 Background="Transparent"
+                 BorderThickness="0"
+                 HorizontalContentAlignment="Stretch"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
+                 VirtualizingPanel.ScrollUnit="Pixel">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,10" />
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <ContentPresenter />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource CardBorderStyle}" Padding="16,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <controls:CircularAvatarControl Initials="{Binding Initials}"
+                                                            AvatarSize="44"
+                                                            VerticalAlignment="Center"
+                                                            Margin="0,0,14,0" />
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding FullName}"
+                                               FontFamily="{DynamicResource AppFontFamily}"
+                                               FontSize="15"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               Margin="0,0,8,0" />
+                                    <TextBlock Text="{Binding UsernameDisplay}"
+                                               FontFamily="{DynamicResource AppFontFamily}"
+                                               FontSize="13"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                </WrapPanel>
+
+                                <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <Border Background="{DynamicResource SecondaryButtonBgBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,4">
+                                        <TextBlock Text="{Binding RoleBadge}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryButtonFgBrush}" />
+                                    </Border>
+                                    <Border Background="{DynamicResource SecondaryButtonBgBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,4">
+                                        <TextBlock Text="{Binding StatusBadge}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryButtonFgBrush}" />
+                                    </Border>
+                                    <Border Background="{DynamicResource SecondaryButtonBgBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,4">
+                                        <TextBlock Text="{Binding CpfStatusText}" FontSize="12" Foreground="{DynamicResource SecondaryButtonFgBrush}" />
+                                    </Border>
+                                    <Border Background="{DynamicResource PrimaryBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,4"
+                                            Visibility="{Binding CanViewAllDiaries, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="👁 Consulta todos os diários" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryFgBrush}" />
+                                    </Border>
+                                </WrapPanel>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButtonStyle}"
+                                        Content="✏️ Permissões"
+                                        Command="{Binding DataContext.EditUserCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        Margin="0,0,8,0" />
+                                <Button Style="{StaticResource SecondaryButtonStyle}"
+                                        Content="🔑 Senha"
+                                        Command="{Binding DataContext.ResetPasswordCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        Margin="0,0,8,0" />
+                                <Button Style="{StaticResource DangerButtonStyle}"
+                                        Content="🗑️"
+                                        ToolTip="Excluir Usuário"
+                                        Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding DataContext.DeleteUserCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        Padding="12,8" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

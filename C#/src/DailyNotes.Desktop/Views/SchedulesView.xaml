@@ -1,0 +1,478 @@
+<UserControl x:Class="DailyNotes.Desktop.Views.SchedulesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:DailyNotes.Desktop.Controls"
+             Background="{DynamicResource WindowBgBrush}">
+
+    <Grid Margin="18,14,18,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ROW 0: CABEÇALHO -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10" LastChildFill="False">
+            <StackPanel DockPanel.Dock="Left">
+                <TextBlock Text="⏰ Agendamentos &amp; Tarefas"
+                           FontSize="20"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Text="Controle completo de tarefas, prazos, histórico cronológico imutável e lembretes com notificações do Windows."
+                           FontSize="12.5"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+            </StackPanel>
+
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource SecondaryButtonStyle}"
+                        Content="🔔 Testar Toast"
+                        Command="{Binding TestNotificationCommand}"
+                        Padding="12,8"
+                        Margin="0,0,8,0" />
+                <Button Style="{StaticResource SecondaryButtonStyle}"
+                        Content="↻ Atualizar"
+                        Command="{Binding RefreshCommand}"
+                        Padding="12,8"
+                        Margin="0,0,8,0" />
+                <Button Style="{StaticResource PrimaryButtonStyle}"
+                        Content="➕ Nova Tarefa"
+                        Command="{Binding CreateTaskCommand}"
+                        Padding="16,8" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- ROW 1: 5 CARDS KPI CLICÁVEIS -->
+        <UniformGrid Grid.Row="1" Columns="5" Margin="0,0,0,10">
+            <!-- KPI 1: Pendentes -->
+            <Button Command="{Binding SelectTabCommand}" CommandParameter="pendentes"
+                    Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,8,0" Cursor="Hand">
+                <Border Background="{DynamicResource PanelBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                    <Grid>
+                        <Border Width="4" Background="#D97706" CornerRadius="2" HorizontalAlignment="Left" />
+                        <StackPanel Margin="12,0,0,0">
+                            <TextBlock Text="🕒 Pendentes" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="{Binding PendentesCount}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Button>
+
+            <!-- KPI 2: Em andamento -->
+            <Button Command="{Binding SelectTabCommand}" CommandParameter="em_andamento"
+                    Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,8,0" Cursor="Hand">
+                <Border Background="{DynamicResource PanelBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                    <Grid>
+                        <Border Width="4" Background="#2563EB" CornerRadius="2" HorizontalAlignment="Left" />
+                        <StackPanel Margin="12,0,0,0">
+                            <TextBlock Text="🚀 Em andamento" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="{Binding EmAndamentoCount}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Button>
+
+            <!-- KPI 3: Concluídas -->
+            <Button Command="{Binding SelectTabCommand}" CommandParameter="concluidas"
+                    Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,8,0" Cursor="Hand">
+                <Border Background="{DynamicResource PanelBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                    <Grid>
+                        <Border Width="4" Background="#059669" CornerRadius="2" HorizontalAlignment="Left" />
+                        <StackPanel Margin="12,0,0,0">
+                            <TextBlock Text="✅ Concluídas" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="{Binding ConcluidasCount}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Button>
+
+            <!-- KPI 4: Atrasadas -->
+            <Button Command="{Binding SelectTabCommand}" CommandParameter="atrasadas"
+                    Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,8,0" Cursor="Hand">
+                <Border Background="{DynamicResource PanelBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                    <Grid>
+                        <Border Width="4" Background="#DC2626" CornerRadius="2" HorizontalAlignment="Left" />
+                        <StackPanel Margin="12,0,0,0">
+                            <TextBlock Text="🚨 Atrasadas" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="{Binding AtrasadasCount}" FontSize="22" FontWeight="Bold" Foreground="#DC2626" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Button>
+
+            <!-- KPI 5: Para hoje -->
+            <Button Command="{Binding SelectTabCommand}" CommandParameter="hoje"
+                    Background="Transparent" BorderThickness="0" Padding="0" Margin="0" Cursor="Hand">
+                <Border Background="{DynamicResource PanelBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                    <Grid>
+                        <Border Width="4" Background="#7C3AED" CornerRadius="2" HorizontalAlignment="Left" />
+                        <StackPanel Margin="12,0,0,0">
+                            <TextBlock Text="☀️ Para hoje" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="{Binding HojeCount}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Button>
+        </UniformGrid>
+
+        <!-- ROW 2: BANNER FOCO DO DIA -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource SidebarBgBrush}"
+                BorderBrush="{DynamicResource WarningBrush}"
+                BorderThickness="1.5"
+                CornerRadius="10"
+                Padding="14,8"
+                Margin="0,0,0,10"
+                Visibility="{Binding ShowFocusBanner, Converter={StaticResource BoolToVis}}">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="🚨 Ver Atrasadas"
+                            Command="{Binding SelectTabCommand}"
+                            CommandParameter="atrasadas"
+                            Padding="10,4" FontSize="12" Margin="0,0,6,0" />
+                    <Button Style="{StaticResource PrimaryButtonStyle}"
+                            Content="☀️ Foco de Hoje"
+                            Command="{Binding SelectTabCommand}"
+                            CommandParameter="hoje"
+                            Padding="10,4" FontSize="12" />
+                </StackPanel>
+                <TextBlock Text="{Binding FocusBannerText}"
+                           VerticalAlignment="Center"
+                           FontWeight="SemiBold"
+                           FontSize="13"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+            </DockPanel>
+        </Border>
+
+        <!-- ROW 3: ABAS DE FILTRO + BARRA DE FILTROS -->
+        <Border Grid.Row="3" Style="{StaticResource CardBorderStyle}" Padding="14,10" Margin="0,0,0,10">
+            <StackPanel>
+                <!-- Abas de filtro -->
+                <ItemsControl ItemsSource="{Binding Tabs}" Margin="0,0,0,10">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Command="{Binding DataContext.SelectTabCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding Key}"
+                                    Content="{Binding DisplayLabel}"
+                                    Padding="12,6"
+                                    Margin="0,0,6,6"
+                                    FontSize="12.5"
+                                    Cursor="Hand">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource PrimaryFgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- Filtros combinados -->
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBox x:Name="TxtSearch"
+                             Style="{StaticResource ModernTextBoxStyle}"
+                             Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                             Width="250"
+                             Padding="10,6"
+                             Margin="0,0,8,4"
+                             ToolTip="Pesquisar por título, descrição, categoria ou histórico"
+                             TextChanged="TxtSearch_TextChanged"
+                             KeyDown="Filter_KeyDown" />
+
+                    <ComboBox ItemsSource="{Binding PriorityFilterOptions}"
+                              SelectedItem="{Binding SelectedPriorityFilter}"
+                              Width="150"
+                              Padding="8,6"
+                              Margin="0,0,8,4" />
+
+                    <ComboBox ItemsSource="{Binding CategoryFilterOptions}"
+                              SelectedItem="{Binding SelectedCategoryFilter}"
+                              Width="140"
+                              Padding="8,6"
+                              Margin="0,0,8,4"
+                              ToolTip="Filtrar por categoria" />
+
+                    <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                             controls:DateMaskBehavior.IsEnabled="True"
+                             Text="{Binding DateFromBr, UpdateSourceTrigger=PropertyChanged}"
+                             Width="104"
+                             Padding="8,6"
+                             Margin="0,0,6,4"
+                             ToolTip="Prazo de (DD/MM/AAAA)"
+                             KeyDown="Filter_KeyDown" />
+
+                    <TextBlock Text="até" VerticalAlignment="Center" Margin="0,0,6,4" Foreground="{DynamicResource TextMutedBrush}" />
+
+                    <TextBox Style="{StaticResource ModernTextBoxStyle}"
+                             controls:DateMaskBehavior.IsEnabled="True"
+                             Text="{Binding DateToBr, UpdateSourceTrigger=PropertyChanged}"
+                             Width="104"
+                             Padding="8,6"
+                             Margin="0,0,8,4"
+                             ToolTip="Prazo até (DD/MM/AAAA)"
+                             KeyDown="Filter_KeyDown" />
+
+                    <ComboBox ItemsSource="{Binding SortOptions}"
+                              SelectedItem="{Binding SelectedSortOption}"
+                              Width="175"
+                              Padding="8,6"
+                              Margin="0,0,6,4" />
+
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="{Binding SortDirectionLabel}"
+                            Command="{Binding ToggleSortDirectionCommand}"
+                            Padding="10,6"
+                            FontSize="12"
+                            Margin="0,0,6,4" />
+
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="🔍 Filtrar"
+                            Command="{Binding RefreshCommand}"
+                            Padding="10,6"
+                            FontSize="12"
+                            Margin="0,0,6,4" />
+
+                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                            Content="🧹 Limpar"
+                            Command="{Binding ClearFiltersCommand}"
+                            Padding="10,6"
+                            FontSize="12"
+                            Margin="0,0,0,4" />
+                </WrapPanel>
+
+                <!-- Erro de filtro -->
+                <Border Background="{DynamicResource DangerBrush}"
+                        CornerRadius="6"
+                        Padding="10,5"
+                        Margin="0,6,0,0"
+                        Visibility="{Binding ErrorMessage, Converter={StaticResource StrToVis}}">
+                    <TextBlock Text="{Binding ErrorMessage}" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- ROW 4: LISTA VIRTUALIZADA DE TAREFAS (100% LARGURA) -->
+        <Grid Grid.Row="4">
+            <ListBox x:Name="LstTasks"
+                     ItemsSource="{Binding Tasks}"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     MouseDoubleClick="LstTasks_MouseDoubleClick">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="CardBd"
+                                            Background="{DynamicResource PanelBgBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushToken}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="0">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="CardBd" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="CardBd" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                            <Setter TargetName="CardBd" Property="BorderThickness" Value="1.5" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="5" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Faixa lateral de cor por status/atraso -->
+                            <Border Grid.Column="0"
+                                    Background="{Binding AccentStripeHex, Converter={StaticResource HexToBrush}}"
+                                    CornerRadius="9,0,0,9" />
+
+                            <!-- Conteúdo principal -->
+                            <StackPanel Grid.Column="1" Margin="14,11,14,11">
+                                <!-- Linha 1: Título + Badges -->
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                    <TextBlock Text="{Binding Title}"
+                                               FontSize="15"
+                                               FontWeight="Bold"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,10,2"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                                    <Border Background="{Binding StatusColorHex, Converter={StaticResource HexToBrush}}"
+                                            CornerRadius="6" Padding="8,2" Margin="0,0,6,2" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding StatusBadge}" Foreground="White" FontSize="11" FontWeight="SemiBold" />
+                                    </Border>
+
+                                    <Border Background="{Binding PriorityColorHex, Converter={StaticResource HexToBrush}}"
+                                            CornerRadius="6" Padding="8,2" Margin="0,0,6,2" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding PriorityBadge}" Foreground="White" FontSize="11" FontWeight="SemiBold" />
+                                    </Border>
+
+                                    <Border Background="{DynamicResource DangerBrush}"
+                                            CornerRadius="6" Padding="8,2" Margin="0,0,6,2" VerticalAlignment="Center"
+                                            Visibility="{Binding IsOverdue, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="🚨 Atrasada" Foreground="White" FontSize="11" FontWeight="Bold" />
+                                    </Border>
+
+                                    <Border Background="{DynamicResource SidebarBgBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushToken}"
+                                            BorderThickness="1"
+                                            CornerRadius="6" Padding="7,2" Margin="0,0,6,2" VerticalAlignment="Center"
+                                            Visibility="{Binding HasCategory, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding Category}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    </Border>
+                                </WrapPanel>
+
+                                <!-- Linha 2: Prazo e Lembretes -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                    <TextBlock Text="{Binding DueDisplay}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,0,12,0" />
+                                    <TextBlock Text="{Binding ReminderBadge}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource PrimaryBrush}"
+                                               FontWeight="SemiBold"
+                                               Visibility="{Binding HasReminders, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+
+                                <!-- Linha 3: Descrição resumida -->
+                                <TextBlock Text="{Binding DescriptionPreview}"
+                                           FontSize="12.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           Opacity="0.88"
+                                           Margin="0,0,0,5"
+                                           Visibility="{Binding HasDescription, Converter={StaticResource BoolToVis}}" />
+
+                                <!-- Linha 4: Última anotação de andamento em destaque -->
+                                <Border Background="{DynamicResource SidebarBgBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushToken}"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Padding="10,6"
+                                        Visibility="{Binding HasLastUpdate, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding LastUpdatePreview}"
+                                               FontSize="12"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Ações rápidas ancoradas à direita (nunca esmagadas) -->
+                            <StackPanel Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        Margin="0,10,14,10">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <Button Style="{StaticResource PrimaryButtonStyle}"
+                                            Content="{Binding ToggleCompleteLabel}"
+                                            Command="{Binding DataContext.ToggleCompleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Padding="11,6" FontSize="12" Margin="0,0,6,0" />
+                                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                                            Content="💬 Andamento"
+                                            Command="{Binding DataContext.OpenTaskDetailCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Padding="10,6" FontSize="12" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                                            Content="🚀"
+                                            ToolTip="Colocar em andamento"
+                                            Visibility="{Binding CanStart, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DataContext.StartTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Padding="8,5" FontSize="11.5" Margin="0,0,5,0" />
+                                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                                            Content="{Binding HistoryButtonLabel}"
+                                            Command="{Binding DataContext.OpenTaskHistoryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Padding="9,5" FontSize="11.5" Margin="0,0,5,0" />
+                                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                                            Content="✏️"
+                                            ToolTip="Editar tarefa"
+                                            Command="{Binding DataContext.EditTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Padding="8,5" FontSize="11.5" Margin="0,0,5,0" />
+                                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                                            Content="🗑️"
+                                            ToolTip="Excluir tarefa"
+                                            Command="{Binding DataContext.DeleteTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Padding="8,5" FontSize="11.5" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- Estado vazio -->
+            <Border Style="{StaticResource CardBorderStyle}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Padding="28,20"
+                    Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="✅" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                    <TextBlock Text="Nenhuma tarefa encontrada nesta visão."
+                               FontSize="15"
+                               FontWeight="Bold"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Clique em '➕ Nova Tarefa' para cadastrar ou ajuste os filtros acima."
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ROW 5: RODAPÉ -->
+        <TextBlock Grid.Row="5"
+                   Text="{Binding StatusBarText}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextMutedBrush}"
+                   Margin="2,6,0,0" />
+    </Grid>
+</UserControl>

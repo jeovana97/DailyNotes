@@ -1,0 +1,28 @@
+<Window x:Class="DailyNotes.Desktop.Views.Dialogs.UnsavedChangesDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Alterações Não Salvas"
+        Width="460"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{DynamicResource AppFontFamily}">
+    <Border Style="{StaticResource CardBorderStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock Text="⚠️ Alterações Não Salvas" FontSize="17" FontWeight="Bold" Margin="0,0,0,8" />
+            <TextBlock x:Name="TxtMessage"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       TextWrapping="Wrap"
+                       LineHeight="20"
+                       Margin="0,0,0,18" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="Cancelar" Click="BtnCancel_Click" Margin="0,0,8,0" />
+                <Button Style="{StaticResource DangerButtonStyle}" Content="Descartar" Click="BtnDiscard_Click" Margin="0,0,8,0" />
+                <Button Style="{StaticResource PrimaryButtonStyle}" Content="💾 Salvar Agora" Click="BtnSave_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

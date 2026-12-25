@@ -1,0 +1,24 @@
+<Window x:Class="DailyNotes.Desktop.Views.Dialogs.IgnoreSearchScopeDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ignorar na Pesquisa Avançada"
+        Width="470"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{DynamicResource AppFontFamily}">
+    <Border Style="{StaticResource CardBorderStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock x:Name="TxtTitle" Text="🚫 Ignorar na Pesquisa" FontSize="17" FontWeight="Bold" Margin="0,0,0,8" />
+            <TextBlock x:Name="TxtBody" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" LineHeight="20" Margin="0,0,0,16" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="Cancelar" Click="BtnCancel_Click" Margin="0,0,8,0" />
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="Somente esta pasta" Click="BtnOnlyFolder_Click" Margin="0,0,8,0" />
+                <Button Style="{StaticResource PrimaryButtonStyle}" Content="Pasta e subpastas" Click="BtnIncludeSubfolders_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

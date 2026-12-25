@@ -1,0 +1,43 @@
+<Window x:Class="DailyNotes.Desktop.Views.Dialogs.SwitchUserDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Trocar Usuário"
+        Width="430"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{DynamicResource AppFontFamily}">
+    <Border Style="{StaticResource CardBorderStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock Text="🔄 Troca Rápida de Usuário" FontSize="17" FontWeight="Bold" Margin="0,0,0,6" />
+            <TextBlock Text="Informe as credenciais do outro usuário para alternar a sessão."
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       FontSize="12.5"
+                       Margin="0,0,0,14" />
+
+            <TextBlock Text="Usuário *" Style="{StaticResource FieldLabelStyle}" />
+            <ComboBox x:Name="CboUsername"
+                      IsEditable="True"
+                      Padding="8,6"
+                      Margin="0,0,0,10" />
+
+            <TextBlock Text="Senha *" Style="{StaticResource FieldLabelStyle}" />
+            <PasswordBox x:Name="PwdPassword" Style="{StaticResource ModernPasswordBoxStyle}" Margin="0,0,0,10" />
+
+            <TextBlock x:Name="TxtError"
+                       Foreground="{DynamicResource DangerBrush}"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed"
+                       Margin="0,0,0,10" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="Cancelar" Click="BtnCancel_Click" Margin="0,0,8,0" />
+                <Button x:Name="BtnSwitch" Style="{StaticResource PrimaryButtonStyle}" Content="Entrar" Click="BtnSwitch_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

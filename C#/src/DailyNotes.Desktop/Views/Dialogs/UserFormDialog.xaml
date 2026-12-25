@@ -1,0 +1,70 @@
+<Window x:Class="DailyNotes.Desktop.Views.Dialogs.UserFormDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:DailyNotes.Desktop.Controls"
+        Title="Usuário"
+        Width="470"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{DynamicResource AppFontFamily}">
+    <Border Style="{StaticResource CardBorderStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock x:Name="TxtTitle" Text="Cadastrar Novo Usuário" FontSize="18" FontWeight="Bold" Margin="0,0,0,14" />
+
+            <TextBlock Text="Nome Completo *" Style="{StaticResource FieldLabelStyle}" />
+            <TextBox x:Name="TxtFullName" Style="{StaticResource ModernTextBoxStyle}" Margin="0,0,0,10" />
+
+            <StackPanel x:Name="PanelUsername">
+                <TextBlock Text="Usuário *" Style="{StaticResource FieldLabelStyle}" />
+                <TextBox x:Name="TxtUsername" Style="{StaticResource ModernTextBoxStyle}" Margin="0,0,0,10" />
+            </StackPanel>
+
+            <StackPanel x:Name="PanelPassword">
+                <TextBlock Text="Senha (mín. 4 caracteres) *" Style="{StaticResource FieldLabelStyle}" />
+                <PasswordBox x:Name="PwdPassword" Style="{StaticResource ModernPasswordBoxStyle}" Margin="0,0,0,10" />
+            </StackPanel>
+
+            <TextBlock Text="Perfil de Acesso" Style="{StaticResource FieldLabelStyle}" />
+            <ComboBox x:Name="CboRole"
+                      Padding="8,6"
+                      Margin="0,0,0,10"
+                      SelectionChanged="CboRole_SelectionChanged">
+                <ComboBoxItem Content="Usuário Padrão" Tag="user" />
+                <ComboBoxItem Content="Administrador" Tag="admin" />
+            </ComboBox>
+
+            <TextBlock x:Name="LblCpf" Text="CPF (opcional para usuário padrão)" Style="{StaticResource FieldLabelStyle}" />
+            <TextBox x:Name="TxtCpf"
+                     Style="{StaticResource ModernTextBoxStyle}"
+                     controls:CpfMaskBehavior.IsEnabled="True"
+                     Margin="0,0,0,10" />
+
+            <CheckBox x:Name="ChkViewAllDiaries"
+                      Content="Autorizar consulta aos diários de outros usuários (somente Admin)"
+                      Foreground="{DynamicResource TextPrimaryBrush}"
+                      Margin="0,4,0,8" />
+
+            <CheckBox x:Name="ChkIsActive"
+                      Content="Conta ativa"
+                      IsChecked="True"
+                      Foreground="{DynamicResource TextPrimaryBrush}"
+                      Margin="0,0,0,10" />
+
+            <TextBlock x:Name="TxtError"
+                       Foreground="{DynamicResource DangerBrush}"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed"
+                       Margin="0,0,0,10" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="Cancelar" Click="BtnCancel_Click" Margin="0,0,8,0" />
+                <Button x:Name="BtnSave" Style="{StaticResource PrimaryButtonStyle}" Content="💾 Salvar" Click="BtnSave_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

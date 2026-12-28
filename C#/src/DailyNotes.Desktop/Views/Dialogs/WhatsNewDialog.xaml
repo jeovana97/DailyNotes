@@ -21,7 +21,7 @@
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <TextBlock x:Name="TxtHeader"
-                       Text="✨ Novidades — Anotações Inteligente v2.0.0"
+                       Text="✨ Novidades — Anotações Inteligente v2.0.1"
                        FontSize="19" FontWeight="Bold" />
             <TextBlock Text="Histórico de reconstrução e melhorias entregues na arquitetura C# / .NET 10 LTS / WPF."
                        FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />

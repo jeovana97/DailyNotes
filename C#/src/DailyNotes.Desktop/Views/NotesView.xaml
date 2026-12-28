@@ -55,11 +55,13 @@
 
                     <!-- Botões rápidos do Explorer -->
                     <UniformGrid Columns="3" Margin="0,0,0,8">
-                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                        <Button x:Name="BtnExplorerNewNote"
+                                Style="{StaticResource PrimaryButtonStyle}"
                                 Content="📄 + Nota"
                                 Command="{Binding NewNoteCommand}"
                                 Padding="6,6" FontSize="12" Margin="0,0,4,0" />
-                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                        <Button x:Name="BtnExplorerNewFolder"
+                                Style="{StaticResource SecondaryButtonStyle}"
                                 Content="📁 + Pasta"
                                 Command="{Binding CreateFolderCommand}"
                                 Padding="6,6" FontSize="12" Margin="0,0,4,0" />
@@ -195,6 +197,7 @@
                          VirtualizingPanel.ScrollUnit="Pixel"
                          PreviewMouseLeftButtonDown="ExplorerList_PreviewMouseLeftButtonDown"
                          PreviewMouseMove="ExplorerList_PreviewMouseMove"
+                         PreviewKeyDown="ExplorerList_PreviewKeyDown"
                          PreviewDragOver="ExplorerList_PreviewDragOver"
                          DragLeave="ExplorerList_DragLeave"
                          Drop="ExplorerList_Drop">
@@ -231,6 +234,10 @@
                                             <Trigger Property="IsMouseOver" Value="True">
                                                 <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}" />
                                             </Trigger>
+                                            <DataTrigger Binding="{Binding IsActiveFolder}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                 <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
                                                 <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
@@ -411,14 +418,17 @@
                     </Grid.ColumnDefinitions>
 
                     <TextBlock Grid.Column="0" Text="📄 Título:" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0" />
-                    <TextBox Grid.Column="1"
+                    <TextBox x:Name="TxtNoteTitle"
+                             Grid.Column="1"
                              Style="{StaticResource ModernTextBoxStyle}"
                              Text="{Binding NoteTitle, UpdateSourceTrigger=PropertyChanged}"
+                             PreviewKeyDown="TxtNoteTitle_PreviewKeyDown"
                              FontWeight="SemiBold"
                              Margin="0,0,14,0" />
 
                     <TextBlock Grid.Column="2" Text="📁 Pasta:" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0" />
-                    <ComboBox Grid.Column="3"
+                    <ComboBox x:Name="CmbEditorFolder"
+                              Grid.Column="3"
                               ItemsSource="{Binding FolderOptions}"
                               SelectedItem="{Binding SelectedEditorFolder}"
                               DisplayMemberPath="DisplayLabel" />
@@ -429,12 +439,14 @@
             <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="12,7" Margin="0,0,0,8">
                 <DockPanel LastChildFill="False">
                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Left">
-                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                        <Button x:Name="BtnSaveNote"
+                                Style="{StaticResource PrimaryButtonStyle}"
                                 Content="💾 Salvar"
                                 ToolTip="Salvar nota (Ctrl+S)"
                                 Command="{Binding SaveNoteCommand}"
                                 Padding="12,6" Margin="0,0,5,0" />
-                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                        <Button x:Name="BtnEditorNewNote"
+                                Style="{StaticResource SecondaryButtonStyle}"
                                 Content="📄 + Nova"
                                 Command="{Binding NewNoteCommand}"
                                 Padding="10,6" Margin="0,0,5,0" />

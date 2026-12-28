@@ -31,6 +31,7 @@ public partial class RichNoteEditor : UserControl
     private static readonly Brush MatchHighlightFgBrush = CreateFrozenBrush("#1E293B");
     private static readonly Brush CurrentMatchBgBrush = CreateFrozenBrush("#EA580C");
     private static readonly Brush CurrentMatchFgBrush = CreateFrozenBrush("#FFFFFF");
+    private static readonly Brush ClearForegroundSentinelBrush = CreateFrozenBrush("#010203");
     private static readonly TextDecorationCollection SpellErrorDecoration = BuildSpellErrorDecoration();
     private static readonly TextDecorationCollection EmptyTextDecorations = BuildEmptyTextDecorations();
 
@@ -128,6 +129,7 @@ public partial class RichNoteEditor : UserControl
     private int _defaultFontSize = 15;
     private string _baseFontFamily = "Segoe UI";
     private int _baseFontSize = 15;
+    private string? _defaultTextColorHex;
     private string _imagesRootDirectory = string.Empty;
     private bool _isDarkTheme;
 
@@ -138,7 +140,7 @@ public partial class RichNoteEditor : UserControl
 
     private IReadOnlyList<InNoteMatch> _findMatches = [];
     private int _currentFindIndex = -1;
-    private readonly List<TextRange> _activeHighlightRanges = [];
+    private readonly List<(TextRange Range, Brush? OriginalLocalForeground)> _activeHighlightRanges = [];
     private readonly List<TextRange> _activeSyntaxRanges = [];
     private readonly HashSet<Brush> _activeSyntaxBrushes = new(ReferenceEqualityComparer.Instance);
     private readonly List<TextRange> _activeSpellRanges = [];
@@ -218,6 +220,7 @@ public partial class RichNoteEditor : UserControl
 
         DataObject.AddCopyingHandler(EditorBox, EditorBox_OnCopying);
         DataObject.AddPastingHandler(EditorBox, EditorBox_OnPasting);
+        EditorBox.ContextMenu = new ContextMenu();
         UpdateUndoRedoButtons();
         SyncLineSpacingToolbarState();
     }
@@ -234,14 +237,102 @@ public partial class RichNoteEditor : UserControl
         _thumbnailCache = thumbnailCache;
     }
 
-    public void ConfigureDefaults(string defaultFontFamily, int defaultFontSize, string imagesRootDirectory, bool isDarkTheme = false)
+    public void ConfigureDefaults(
+        string defaultFontFamily,
+        int defaultFontSize,
+        string imagesRootDirectory,
+        bool isDarkTheme = false,
+        string? defaultTextColorHex = null)
     {
         _defaultFontFamily = string.IsNullOrWhiteSpace(defaultFontFamily) ? "Segoe UI" : defaultFontFamily.Trim();
         _defaultFontSize = Math.Clamp(defaultFontSize, 8, 72);
         _imagesRootDirectory = imagesRootDirectory ?? string.Empty;
         _isDarkTheme = isDarkTheme;
+        _defaultTextColorHex = RichFormattingCodec.NormalizeHexColor(defaultTextColorHex);
 
         EnsureFontInCombo(_defaultFontFamily);
+        ApplyDocumentBaseForeground(EditorBox.Document);
+    }
+
+    /// <summary>
+    /// Atualiza dinamicamente fonte padrão, cor personalizada do texto e modo claro/escuro
+    /// no documento aberto sem sobrescrever formatações ou cores aplicadas manualmente em trechos específicos.
+    /// </summary>
+    public void ApplyThemeDefaults(
+        string defaultFontFamily,
+        int defaultFontSize,
+        string? defaultTextColorHex,
+        bool isDarkTheme)
+    {
+        var darkChanged = _isDarkTheme != isDarkTheme;
+        _defaultFontFamily = string.IsNullOrWhiteSpace(defaultFontFamily) ? "Segoe UI" : defaultFontFamily.Trim();
+        _defaultFontSize = Math.Clamp(defaultFontSize, 8, 72);
+        _defaultTextColorHex = RichFormattingCodec.NormalizeHexColor(defaultTextColorHex);
+        _isDarkTheme = isDarkTheme;
+
+        EnsureFontInCombo(_defaultFontFamily);
+        EnsureSizeInCombo(_defaultFontSize);
+
+        ApplyDocumentBaseForeground(EditorBox.Document);
+
+        // Em documentos ainda vazios, sincroniza também a fonte/tamanho base do FlowDocument
+        if (string.IsNullOrEmpty(GetPlainTextFast()) && !HasAnyInlineImage(EditorBox.Document))
+        {
+            _baseFontFamily = _defaultFontFamily;
+            _baseFontSize = _defaultFontSize;
+            if (EditorBox.Document is not null)
+            {
+                EditorBox.Document.FontFamily = new FontFamily(_baseFontFamily);
+                EditorBox.Document.FontSize = _baseFontSize;
+            }
+            SyncToolbarToBase();
+        }
+
+        if (darkChanged && _activeSyntaxRanges.Count > 0)
+        {
+            ApplySyntaxHighlighting(GetPlainTextFast());
+        }
+    }
+
+    private void ApplyDocumentBaseForeground(FlowDocument? doc)
+    {
+        var hasDynamicTextBrush = System.Windows.Application.Current?.TryFindResource("TextPrimaryBrush") is Brush;
+        if (hasDynamicTextBrush)
+        {
+            EditorBox.SetResourceReference(Control.ForegroundProperty, "TextPrimaryBrush");
+            EditorBox.SetResourceReference(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, "TextPrimaryBrush");
+            doc?.SetResourceReference(TextElement.ForegroundProperty, "TextPrimaryBrush");
+        }
+        else if (_defaultTextColorHex is not null)
+        {
+            var brush = CreateFrozenBrush(_defaultTextColorHex);
+            EditorBox.Foreground = brush;
+            EditorBox.CaretBrush = brush;
+            if (doc is not null)
+            {
+                doc.Foreground = brush;
+            }
+        }
+    }
+
+    private static bool HasAnyInlineImage(FlowDocument? doc)
+    {
+        if (doc is null) return false;
+        foreach (var para in doc.Blocks.OfType<Paragraph>())
+        {
+            if (ContainsInlineImage(para.Inlines)) return true;
+        }
+        return false;
+    }
+
+    private static bool ContainsInlineImage(InlineCollection inlines)
+    {
+        foreach (var inline in inlines)
+        {
+            if (inline is InlineUIContainer { Tag: RichImageSegment }) return true;
+            if (inline is Span span && ContainsInlineImage(span.Inlines)) return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -276,6 +367,7 @@ public partial class RichNoteEditor : UserControl
         try
         {
             EditorBox.Document = doc;
+            ApplyDocumentBaseForeground(doc);
             EditorBox.CaretPosition = doc.ContentEnd;
         }
         finally
@@ -335,6 +427,78 @@ public partial class RichNoteEditor : UserControl
         EditorBox.CaretPosition = EditorBox.Document.ContentEnd;
     }
 
+    public void FocusEditorPreservingPosition()
+    {
+        EditorBox.Focus();
+    }
+
+    public void ScrollToStart()
+    {
+        if (EditorBox.Document is null) return;
+
+        var startPos = EditorBox.Document.Blocks.OfType<Paragraph>().FirstOrDefault()?.ContentStart
+                       ?? EditorBox.Document.ContentStart;
+        EditorBox.CaretPosition = startPos;
+        EditorBox.ScrollToHome();
+        if (FindVisualScrollViewer(EditorBox) is { } sv)
+        {
+            sv.ScrollToTop();
+            sv.ScrollToHome();
+        }
+    }
+
+    private static ScrollViewer? FindVisualScrollViewer(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv) return sv;
+            var nested = FindVisualScrollViewer(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Copia a seleção atual (se houver) ou todo o conteúdo do documento (com formatação rica e imagens)
+    /// para a área de transferência do Windows.
+    /// </summary>
+    public bool CopySelectionOrAllToClipboard()
+    {
+        if (!EditorBox.Selection.IsEmpty)
+        {
+            if (_clipboardService is not null)
+            {
+                CopySelectionToRichClipboard();
+                return true;
+            }
+
+            var selectedText = EditorBox.Selection.Text;
+            if (string.IsNullOrEmpty(selectedText)) return false;
+            Clipboard.SetText(selectedText);
+            return true;
+        }
+
+        var (lines, _, _) = ExtractLineSegmentsAndSpacingsFromFlowDocument(EditorBox.Document);
+        var hasContent = lines.Any(line => line.Count > 0);
+        if (!hasContent) return false;
+
+        if (_clipboardService is not null)
+        {
+            var singleImageOnly = lines.Count == 1 &&
+                                  lines[0].Count == 1 &&
+                                  lines[0][0] is RichImageSegment;
+            _clipboardService.CopyRichContent(lines, _baseFontFamily, _baseFontSize, singleImageOnly);
+            return true;
+        }
+
+        var plain = GetPlainTextFast();
+        if (string.IsNullOrEmpty(plain)) return false;
+        Clipboard.SetText(plain);
+        return true;
+    }
+
     public void OpenFindBar()
     {
         FindBarBorder.Visibility = Visibility.Visible;
@@ -367,10 +531,10 @@ public partial class RichNoteEditor : UserControl
     }
 
     /// <summary>
-    /// Destaca externamente uma consulta (ex.: vinda da Pesquisa Avançada) e posiciona na 1ª ocorrência,
+    /// Destaca externamente uma consulta (ex.: vinda da Pesquisa Avançada) e opcionalmente posiciona na 1ª ocorrência,
     /// permitindo navegação direta via <c>F3</c> / <c>Shift+F3</c> mesmo com a barra Ctrl+F recolhida.
     /// </summary>
-    public void HighlightExternalQuery(string? query)
+    public void HighlightExternalQuery(string? query, bool scrollToFirstMatch = true)
     {
         _findDebounceTimer.Stop();
         ClearFindHighlights();
@@ -390,28 +554,32 @@ public partial class RichNoteEditor : UserControl
 
         var plain = GetPlainTextFast();
         var matches = _searchEngine.FindLiteralMatches(plain, clean);
-        if (matches.Count == 0 && clean.Contains(' '))
+        if (matches.Count == 0)
         {
-            // Fallback por palavras individuais se a frase exata não aparecer contígua
-            var combined = new List<InNoteMatch>();
-            foreach (var term in clean.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(t => t.Length >= 2).Distinct(StringComparer.OrdinalIgnoreCase))
+            // Fallback inteligente para expressões da Pesquisa Avançada (AND, OR, %, "frase", -exclusão)
+            var terms = ExtractHighlightTerms(clean);
+            if (terms.Count > 0)
             {
-                combined.AddRange(_searchEngine.FindLiteralMatches(plain, term));
-            }
-
-            combined.Sort((a, b) => a.StartOffset.CompareTo(b.StartOffset));
-            var nonOverlapping = new List<InNoteMatch>(combined.Count);
-            var lastEnd = -1;
-            foreach (var m in combined)
-            {
-                if (m.StartOffset >= lastEnd)
+                var combined = new List<InNoteMatch>();
+                foreach (var term in terms)
                 {
-                    nonOverlapping.Add(m);
-                    lastEnd = m.StartOffset + m.Length;
+                    combined.AddRange(_searchEngine.FindLiteralMatches(plain, term));
                 }
-            }
 
-            matches = nonOverlapping;
+                combined.Sort((a, b) => a.StartOffset.CompareTo(b.StartOffset));
+                var nonOverlapping = new List<InNoteMatch>(combined.Count);
+                var lastEnd = -1;
+                foreach (var m in combined)
+                {
+                    if (m.StartOffset >= lastEnd)
+                    {
+                        nonOverlapping.Add(m);
+                        lastEnd = m.StartOffset + m.Length;
+                    }
+                }
+
+                matches = nonOverlapping;
+            }
         }
 
         _findMatches = matches;
@@ -425,14 +593,73 @@ public partial class RichNoteEditor : UserControl
 
         _currentFindIndex = 0;
         ApplyFindHighlightsOnly();
-        if (IsLoaded)
+        if (scrollToFirstMatch)
         {
-            FocusCurrentFindMatch();
+            if (IsLoaded)
+            {
+                FocusCurrentFindMatch();
+            }
+            else
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, FocusCurrentFindMatch);
+            }
         }
-        else
+    }
+
+    private static List<string> ExtractHighlightTerms(string rawQuery)
+    {
+        var results = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddTerm(string? candidate)
         {
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, FocusCurrentFindMatch);
+            var trimmed = (candidate ?? string.Empty).Trim('"', '\'', ' ', '\t');
+            if (trimmed.Length < 2) return;
+            if (string.Equals(trimmed, "OR", StringComparison.Ordinal) ||
+                string.Equals(trimmed, "AND", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (seen.Add(trimmed)) results.Add(trimmed);
         }
+
+        var i = 0;
+        while (i < rawQuery.Length)
+        {
+            while (i < rawQuery.Length && char.IsWhiteSpace(rawQuery[i])) i++;
+            if (i >= rawQuery.Length) break;
+
+            if (rawQuery[i] == '"')
+            {
+                var end = rawQuery.IndexOf('"', i + 1);
+                if (end > i + 1)
+                {
+                    AddTerm(rawQuery[(i + 1)..end]);
+                    i = end + 1;
+                    continue;
+                }
+            }
+
+            var start = i;
+            while (i < rawQuery.Length && !char.IsWhiteSpace(rawQuery[i])) i++;
+            var token = rawQuery[start..i];
+            if (token.StartsWith('-')) continue; // ignora termos excluídos
+
+            if (token.Contains('%'))
+            {
+                foreach (var part in token.Split('%', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    AddTerm(part);
+                }
+            }
+            else
+            {
+                AddTerm(token);
+            }
+        }
+
+        return results;
     }
 
     public void NavigateNextMatch() => NavigateFindMatch(1);
@@ -456,6 +683,7 @@ public partial class RichNoteEditor : UserControl
             PagePadding = new Thickness(14, 12, 14, 14),
             TextAlignment = TextAlignment.Left
         };
+        ApplyDocumentBaseForeground(doc);
 
         for (var i = 0; i < lineSegments.Count; i++)
         {
@@ -1254,6 +1482,7 @@ public partial class RichNoteEditor : UserControl
             var localFg = inline.ReadLocalValue(TextElement.ForegroundProperty);
             if (localFg != DependencyProperty.UnsetValue &&
                 localFg is SolidColorBrush scb &&
+                !ReferenceEquals(scb, ClearForegroundSentinelBrush) &&
                 !_activeSyntaxBrushes.Contains(scb))
             {
                 colorHex = $"#{scb.Color.R:X2}{scb.Color.G:X2}{scb.Color.B:X2}";
@@ -1427,7 +1656,7 @@ public partial class RichNoteEditor : UserControl
 
         if (e.Key == Key.Tab && (mods == ModifierKeys.None || mods == ModifierKeys.Shift))
         {
-            if (HandleListTabKey(isShift: mods == ModifierKeys.Shift))
+            if (HandleTabKey(isShift: mods == ModifierKeys.Shift))
             {
                 e.Handled = true;
                 return;
@@ -1585,8 +1814,17 @@ public partial class RichNoteEditor : UserControl
                     var (hasU, hasS) = InspectUserDecorations(run.TextDecorations);
                     var fam = run.ReadLocalValue(TextElement.FontFamilyProperty) != DependencyProperty.UnsetValue ? run.FontFamily?.Source : null;
                     var sz = run.ReadLocalValue(TextElement.FontSizeProperty) != DependencyProperty.UnsetValue ? (int)Math.Round(run.FontSize) : (int?)null;
+                    string? colorHex = null;
+                    var localFg = run.ReadLocalValue(TextElement.ForegroundProperty);
+                    if (localFg != DependencyProperty.UnsetValue &&
+                        localFg is SolidColorBrush scb &&
+                        !ReferenceEquals(scb, ClearForegroundSentinelBrush) &&
+                        !_activeSyntaxBrushes.Contains(scb))
+                    {
+                        colorHex = $"#{scb.Color.R:X2}{scb.Color.G:X2}{scb.Color.B:X2}";
+                    }
 
-                    currentLine.Add(new RichTextRunSegment(slice, bold, italic, hasU, hasS, fam, sz));
+                    currentLine.Add(new RichTextRunSegment(slice, bold, italic, hasU, hasS, fam, sz, colorHex));
                 }
 
                 nav = run.ContentEnd.GetNextContextPosition(LogicalDirection.Forward);
@@ -2380,6 +2618,7 @@ public partial class RichNoteEditor : UserControl
         try
         {
             EditorBox.Document = doc;
+            ApplyDocumentBaseForeground(doc);
             EditorBox.CaretPosition = doc.ContentEnd;
         }
         finally
@@ -2507,33 +2746,67 @@ public partial class RichNoteEditor : UserControl
         }
     }
 
-    private async void EditorBox_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    private void EditorBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        var menu = new ContextMenu();
-        var caretOffset = GetCaretPlainOffset();
-
-        // Verifica se o cursor/clique está sobre um erro ortográfico
-        var hitError = _currentSpellingErrors.FirstOrDefault(err =>
-            caretOffset >= err.StartOffset && caretOffset <= err.StartOffset + err.Length);
-
-        if (hitError is not null && _spellService is not null && !IsReadOnly)
+        if (FindImageCardFromSource(e.OriginalSource as DependencyObject) is not null)
         {
-            var suggestions = await _spellService.GetSuggestionsAsync(hitError.Word, limit: 5);
-            if (suggestions.Count > 0)
-            {
-                foreach (var sug in suggestions)
-                {
-                    var mi = new MenuItem { Header = $"✓ {sug}", FontWeight = FontWeights.Bold };
-                    mi.Click += (_, _) => ReplacePlainSpan(hitError.StartOffset, hitError.Length, sug);
-                    menu.Items.Add(mi);
-                }
-            }
-            else
-            {
-                menu.Items.Add(new MenuItem { Header = "(Sem sugestões ortográficas)", IsEnabled = false });
-            }
+            return;
+        }
 
-            menu.Items.Add(new Separator());
+        var clickPtr = EditorBox.GetPositionFromPoint(e.GetPosition(EditorBox), snapToText: true);
+        if (clickPtr is null) return;
+
+        // Só reposiciona o cursor se não houver seleção ou se o clique foi fora do trecho selecionado
+        var insideSelection = !EditorBox.Selection.IsEmpty &&
+                              clickPtr.CompareTo(EditorBox.Selection.Start) >= 0 &&
+                              clickPtr.CompareTo(EditorBox.Selection.End) <= 0;
+        if (!insideSelection)
+        {
+            EditorBox.CaretPosition = clickPtr;
+        }
+    }
+
+    private void EditorBox_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        // Preserva o menu de contexto dedicado de imagens inline
+        if (FindImageCardFromSource(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
+        var menu = EditorBox.ContextMenu ?? new ContextMenu();
+        EditorBox.ContextMenu = menu;
+        PopulateEditorContextMenu(menu);
+    }
+
+    internal ContextMenu BuildContextMenuForTest()
+    {
+        var menu = EditorBox.ContextMenu ?? new ContextMenu();
+        EditorBox.ContextMenu = menu;
+        PopulateEditorContextMenu(menu);
+        return menu;
+    }
+
+    private void PopulateEditorContextMenu(ContextMenu menu)
+    {
+        menu.Items.Clear();
+
+        var caretOffset = GetCaretPlainOffset();
+        var hasSelection = !EditorBox.Selection.IsEmpty;
+
+        // 1. Bloco de Correção Ortográfica (carregamento reativo das sugestões sem atrasar a abertura do menu)
+        var hitError = !IsReadOnly
+            ? _currentSpellingErrors.FirstOrDefault(err =>
+                caretOffset >= err.StartOffset && caretOffset <= err.StartOffset + err.Length)
+            : null;
+
+        if (hitError is not null && _spellService is not null)
+        {
+            var loadingItem = new MenuItem { Header = "⏳ Buscando sugestões...", IsEnabled = false };
+            menu.Items.Add(loadingItem);
+
+            var sepAfterSuggestions = new Separator();
+            menu.Items.Add(sepAfterSuggestions);
 
             var miAddDict = new MenuItem { Header = $"➕ Adicionar '{hitError.Word}' ao Dicionário" };
             miAddDict.Click += async (_, _) =>
@@ -2552,32 +2825,182 @@ public partial class RichNoteEditor : UserControl
             menu.Items.Add(miIgnore);
 
             menu.Items.Add(new Separator());
+
+            _ = PopulateSpellingSuggestionsAsync(menu, loadingItem, hitError);
         }
 
+        // 2. Comandos principais de edição (ou modo leitura)
         if (!IsReadOnly)
         {
-            var miCut = new MenuItem { Header = "✂️ Recortar (Ctrl+X)" };
-            miCut.Click += (_, _) => { RecordCurrentSnapshot(); CopySelectionToRichClipboard(); EditorBox.Selection.Text = string.Empty; RecordCurrentSnapshot(); };
+            var miUndo = new MenuItem
+            {
+                Header = "↩️ Desfazer (Ctrl+Z)",
+                IsEnabled = _history.CanUndo
+            };
+            miUndo.Click += (_, _) => PerformUndo();
+            menu.Items.Add(miUndo);
+
+            var miRedo = new MenuItem
+            {
+                Header = "↪️ Refazer (Ctrl+Y)",
+                IsEnabled = _history.CanRedo
+            };
+            miRedo.Click += (_, _) => PerformRedo();
+            menu.Items.Add(miRedo);
+
+            menu.Items.Add(new Separator());
+
+            var miCut = new MenuItem
+            {
+                Header = "✂️ Recortar (Ctrl+X)",
+                IsEnabled = hasSelection
+            };
+            miCut.Click += (_, _) => PerformCutSelection();
             menu.Items.Add(miCut);
-        }
 
-        var miCopy = new MenuItem { Header = "📋 Copiar (Ctrl+C)" };
-        miCopy.Click += (_, _) => CopySelectionToRichClipboard();
-        menu.Items.Add(miCopy);
+            var miCopy = new MenuItem
+            {
+                Header = "📋 Copiar (Ctrl+C)",
+                IsEnabled = hasSelection
+            };
+            miCopy.Click += (_, _) => CopySelectionOrAllToClipboard();
+            menu.Items.Add(miCopy);
 
-        if (!IsReadOnly)
-        {
             var miPaste = new MenuItem { Header = "📄 Colar (Ctrl+V)" };
             miPaste.Click += (_, _) => EditorBox.Paste();
             menu.Items.Add(miPaste);
+
+            var miInsertImg = new MenuItem
+            {
+                Header = "🖼️ Inserir Imagem...",
+                IsEnabled = _imageService is not null
+            };
+            miInsertImg.Click += BtnInsertImage_Click;
+            menu.Items.Add(miInsertImg);
+
+            menu.Items.Add(new Separator());
+
+            var miUpper = new MenuItem
+            {
+                Header = "🔠 Converter Seleção para MAIÚSCULO",
+                IsEnabled = hasSelection
+            };
+            miUpper.Click += (_, _) => ConvertSelectionCase(uppercase: true);
+            menu.Items.Add(miUpper);
+
+            var miLower = new MenuItem
+            {
+                Header = "🔡 Converter Seleção para minúsculo",
+                IsEnabled = hasSelection
+            };
+            miLower.Click += (_, _) => ConvertSelectionCase(uppercase: false);
+            menu.Items.Add(miLower);
+
+            menu.Items.Add(new Separator());
+
+            var miXml = new MenuItem { Header = "</> Formatar / Colorir como XML" };
+            miXml.Click += BtnFormatXml_Click;
+            menu.Items.Add(miXml);
+
+            var miSql = new MenuItem { Header = "🗄️ Formatar e Identar SQL" };
+            miSql.Click += BtnFormatSql_Click;
+            menu.Items.Add(miSql);
+
+            var miClearSyntax = new MenuItem { Header = "🎨 Limpar Cores de Sintaxe" };
+            miClearSyntax.Click += BtnClearSyntaxColors_Click;
+            menu.Items.Add(miClearSyntax);
+
+            menu.Items.Add(new Separator());
+        }
+        else
+        {
+            var miCopy = new MenuItem
+            {
+                Header = "📋 Copiar Seleção (Ctrl+C)",
+                IsEnabled = hasSelection
+            };
+            miCopy.Click += (_, _) => CopySelectionToRichClipboard();
+            menu.Items.Add(miCopy);
+
+            var miCopyAll = new MenuItem { Header = "📄 Copiar Tudo" };
+            miCopyAll.Click += (_, _) =>
+            {
+                EditorBox.Selection.Select(EditorBox.Document.ContentStart, EditorBox.Document.ContentStart);
+                CopySelectionOrAllToClipboard();
+            };
+            menu.Items.Add(miCopyAll);
+
+            menu.Items.Add(new Separator());
         }
 
-        menu.Items.Add(new Separator());
         var miFind = new MenuItem { Header = "🔍 Localizar na Nota (Ctrl+F)" };
         miFind.Click += (_, _) => OpenFindBar();
         menu.Items.Add(miFind);
 
-        EditorBox.ContextMenu = menu;
+        var miSelectAll = new MenuItem { Header = "☑️ Selecionar Tudo (Ctrl+A)" };
+        miSelectAll.Click += (_, _) =>
+        {
+            EditorBox.Focus();
+            EditorBox.SelectAll();
+        };
+        menu.Items.Add(miSelectAll);
+
+        if (!IsReadOnly && _spellService is { IsAvailable: true })
+        {
+            menu.Items.Add(new Separator());
+            var miToggleSpell = new MenuItem
+            {
+                Header = _spellCheckEnabled
+                    ? "🔲 Desativar Corretor Ortográfico"
+                    : "☑️ Ativar Corretor Ortográfico"
+            };
+            miToggleSpell.Click += (_, _) => SpellCheckEnabled = !SpellCheckEnabled;
+            menu.Items.Add(miToggleSpell);
+        }
+    }
+
+    private async Task PopulateSpellingSuggestionsAsync(ContextMenu menu, MenuItem placeholder, SpellingErrorSpan hitError)
+    {
+        if (_spellService is null) return;
+
+        try
+        {
+            var suggestions = await _spellService.GetSuggestionsAsync(hitError.Word, limit: 5);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                var idx = menu.Items.IndexOf(placeholder);
+                if (idx < 0) return;
+                menu.Items.RemoveAt(idx);
+
+                if (suggestions.Count > 0)
+                {
+                    foreach (var sug in suggestions)
+                    {
+                        var mi = new MenuItem { Header = $"✓ {sug}", FontWeight = FontWeights.Bold };
+                        mi.Click += (_, _) => ReplacePlainSpan(hitError.StartOffset, hitError.Length, sug);
+                        menu.Items.Insert(idx++, mi);
+                    }
+                }
+                else
+                {
+                    menu.Items.Insert(idx, new MenuItem { Header = "(Sem sugestões ortográficas)", IsEnabled = false });
+                }
+            });
+        }
+        catch
+        {
+            // Mantém o menu estável mesmo em caso de cancelamento ou erro no corretor
+        }
+    }
+
+    private void PerformCutSelection()
+    {
+        if (IsReadOnly || EditorBox.Selection.IsEmpty) return;
+        RecordCurrentSnapshot();
+        CopySelectionToRichClipboard();
+        EditorBox.Selection.Text = string.Empty;
+        RecordCurrentSnapshot();
+        ContentModified?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task OpenAssistPopupAsync()
@@ -2680,14 +3103,7 @@ public partial class RichNoteEditor : UserControl
 
     private void BtnUndo_Click(object sender, RoutedEventArgs e) => PerformUndo();
     private void BtnRedo_Click(object sender, RoutedEventArgs e) => PerformRedo();
-    private void BtnCut_Click(object sender, RoutedEventArgs e)
-    {
-        RecordCurrentSnapshot();
-        CopySelectionToRichClipboard();
-        EditorBox.Selection.Text = string.Empty;
-        RecordCurrentSnapshot();
-        ContentModified?.Invoke(this, EventArgs.Empty);
-    }
+    private void BtnCut_Click(object sender, RoutedEventArgs e) => PerformCutSelection();
     private void BtnBold_Click(object sender, RoutedEventArgs e) => ToggleBold();
     private void BtnItalic_Click(object sender, RoutedEventArgs e) => ToggleItalic();
     private void BtnUnderline_Click(object sender, RoutedEventArgs e) => ToggleUnderline();
@@ -3105,7 +3521,23 @@ public partial class RichNoteEditor : UserControl
 
         if (normHex is null)
         {
-            ClearPropertyOnTextRange(EditorBox.Selection, TextElement.ForegroundProperty);
+            if (EditorBox.Selection.IsEmpty)
+            {
+                ResetCaretForegroundToThemeDefault();
+            }
+            else
+            {
+                ClearPropertyOnTextRange(EditorBox.Selection, TextElement.ForegroundProperty);
+            }
+
+            if (System.Windows.Application.Current?.TryFindResource("TextPrimaryBrush") is Brush themeBrush)
+            {
+                TextColorIndicatorBar.Background = themeBrush;
+            }
+            else if (_defaultTextColorHex is not null)
+            {
+                TextColorIndicatorBar.Background = CreateFrozenBrush(_defaultTextColorHex);
+            }
         }
         else
         {
@@ -3119,6 +3551,24 @@ public partial class RichNoteEditor : UserControl
         SyncToolbarToSelection();
         ContentModified?.Invoke(this, EventArgs.Empty);
         EditorBox.Focus();
+    }
+
+    private void ResetCaretForegroundToThemeDefault()
+    {
+        var caret = EditorBox.CaretPosition;
+        if (caret.Parent is not Run run) return;
+        if (run.ReadLocalValue(TextElement.ForegroundProperty) == DependencyProperty.UnsetValue) return;
+
+        if (caret.CompareTo(run.ContentEnd) >= 0 && run.Parent is Paragraph para)
+        {
+            var freshRun = new Run();
+            para.Inlines.InsertAfter(run, freshRun);
+            EditorBox.CaretPosition = freshRun.ContentStart;
+        }
+        else if (string.IsNullOrEmpty(run.Text))
+        {
+            run.ClearValue(TextElement.ForegroundProperty);
+        }
     }
 
     private static void ApplyParagraphIndent(Paragraph para, int level)
@@ -3385,6 +3835,97 @@ public partial class RichNoteEditor : UserControl
         RecordCurrentSnapshot();
         ContentModified?.Invoke(this, EventArgs.Empty);
         EditorBox.Focus();
+    }
+
+    internal bool HandleTabKey(bool isShift)
+    {
+        if (IsReadOnly) return false;
+
+        // 1. Prioridade absoluta: preserva integralmente o comportamento das listas multiníveis
+        if (HandleListTabKey(isShift))
+        {
+            return true;
+        }
+
+        // 2. Parágrafos comuns (não-lista): persiste o espaçamento/recuo em vez de deixar o RichTextBox
+        //    aplicar IncreaseIndentation transitório que desaparece ao reabrir a nota.
+        return HandleNonListTabKey(isShift);
+    }
+
+    private bool HandleNonListTabKey(bool isShift)
+    {
+        var paragraphs = GetAllParagraphs();
+        if (paragraphs.Count == 0) return false;
+
+        var (s, e) = GetSelectedParagraphRange(paragraphs);
+
+        // Seleção abrangendo múltiplos parágrafos -> recuo persistido em formatting_json.indents
+        if (e > s)
+        {
+            ChangeListIndentOnSelection(isShift ? -1 : +1);
+            return true;
+        }
+
+        var para = paragraphs[s];
+        if (!isShift)
+        {
+            RecordCurrentSnapshot();
+            EditorBox.Selection.Text = "\t";
+            EditorBox.CaretPosition = EditorBox.Selection.End;
+            RecordCurrentSnapshot();
+            ContentModified?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+
+        // Shift+Tab em parágrafo comum: reduz recuo de parágrafo ou remove tabulação/espaços iniciais
+        if (GetParagraphIndentLevel(para) > RichIndentDefaults.DefaultLevel)
+        {
+            ChangeListIndentOnSelection(-1);
+            return true;
+        }
+
+        var paraText = GetParagraphText(para);
+        var caretCol = new TextRange(para.ContentStart, EditorBox.Selection.Start).Text.Length;
+
+        if (caretCol > 0 && caretCol <= paraText.Length && paraText[caretCol - 1] == '\t')
+        {
+            var tabStart = GetPointerAtCharOffset(para, caretCol - 1);
+            var tabEnd = GetPointerAtCharOffset(para, caretCol);
+            if (tabStart is not null && tabEnd is not null)
+            {
+                RecordCurrentSnapshot();
+                new TextRange(tabStart, tabEnd).Text = string.Empty;
+                EditorBox.CaretPosition = tabStart;
+                RecordCurrentSnapshot();
+                ContentModified?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+        }
+
+        if (paraText.StartsWith('\t'))
+        {
+            RecordCurrentSnapshot();
+            ReplaceParagraphPrefix(para, 1, string.Empty);
+            RecordCurrentSnapshot();
+            ContentModified?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+
+        var leadingSpaces = 0;
+        while (leadingSpaces < 4 && leadingSpaces < paraText.Length && paraText[leadingSpaces] == ' ')
+        {
+            leadingSpaces++;
+        }
+
+        if (leadingSpaces > 0)
+        {
+            RecordCurrentSnapshot();
+            ReplaceParagraphPrefix(para, leadingSpaces, string.Empty);
+            RecordCurrentSnapshot();
+            ContentModified?.Invoke(this, EventArgs.Empty);
+        }
+
+        return true;
     }
 
     private bool HandleListTabKey(bool isShift)
@@ -3657,10 +4198,11 @@ public partial class RichNoteEditor : UserControl
                 if (range is null) continue;
 
                 var isCurrent = i == _currentFindIndex;
+                var originalFg = CaptureUniformLocalUserForeground(range);
                 range.ApplyPropertyValue(TextElement.BackgroundProperty, isCurrent ? CurrentMatchBgBrush : MatchHighlightBrush);
                 range.ApplyPropertyValue(TextElement.ForegroundProperty, isCurrent ? CurrentMatchFgBrush : MatchHighlightFgBrush);
 
-                _activeHighlightRanges.Add(range);
+                _activeHighlightRanges.Add((range, originalFg));
             }
 
             if (_currentFindIndex >= maxToPaint && _currentFindIndex < _findMatches.Count)
@@ -3668,9 +4210,10 @@ public partial class RichNoteEditor : UserControl
                 var curRange = GetTextRangeFromPlainOffset(_findMatches[_currentFindIndex].StartOffset, _findMatches[_currentFindIndex].Length);
                 if (curRange is not null)
                 {
+                    var originalFg = CaptureUniformLocalUserForeground(curRange);
                     curRange.ApplyPropertyValue(TextElement.BackgroundProperty, CurrentMatchBgBrush);
                     curRange.ApplyPropertyValue(TextElement.ForegroundProperty, CurrentMatchFgBrush);
-                    _activeHighlightRanges.Add(curRange);
+                    _activeHighlightRanges.Add((curRange, originalFg));
                 }
             }
         }
@@ -3712,10 +4255,17 @@ public partial class RichNoteEditor : UserControl
         _suppressChangeTracking = true;
         try
         {
-            foreach (var r in _activeHighlightRanges)
+            foreach (var (r, originalFg) in _activeHighlightRanges)
             {
                 ClearPropertyOnTextRange(r, TextElement.BackgroundProperty);
-                ClearPropertyOnTextRange(r, TextElement.ForegroundProperty);
+                if (originalFg is not null)
+                {
+                    r.ApplyPropertyValue(TextElement.ForegroundProperty, originalFg);
+                }
+                else
+                {
+                    ClearPropertyOnTextRange(r, TextElement.ForegroundProperty);
+                }
             }
             _activeHighlightRanges.Clear();
         }
@@ -3725,10 +4275,49 @@ public partial class RichNoteEditor : UserControl
         }
     }
 
+    private Brush? CaptureUniformLocalUserForeground(TextRange range)
+    {
+        Brush? found = null;
+        var nav = range.Start;
+        while (nav is not null && nav.CompareTo(range.End) < 0)
+        {
+            if (nav.GetPointerContext(LogicalDirection.Forward) == TextPointerContext.Text &&
+                nav.Parent is Run run)
+            {
+                var localFg = run.ReadLocalValue(TextElement.ForegroundProperty);
+                if (localFg == DependencyProperty.UnsetValue ||
+                    localFg is not SolidColorBrush scb ||
+                    ReferenceEquals(scb, ClearForegroundSentinelBrush) ||
+                    ReferenceEquals(scb, MatchHighlightFgBrush) ||
+                    ReferenceEquals(scb, CurrentMatchFgBrush) ||
+                    _activeSyntaxBrushes.Contains(scb))
+                {
+                    return null;
+                }
+
+                if (found is null)
+                {
+                    found = scb;
+                }
+                else if (found is SolidColorBrush prev && prev.Color != scb.Color)
+                {
+                    return null;
+                }
+
+                nav = run.ContentEnd.GetNextContextPosition(LogicalDirection.Forward);
+                continue;
+            }
+
+            nav = nav.GetNextContextPosition(LogicalDirection.Forward);
+        }
+
+        return found;
+    }
+
     /// <summary>
     /// Limpa uma propriedade de formatação transitória (busca, sintaxe ou ortografia) de um <see cref="TextRange"/>
     /// sem passar <see cref="DependencyProperty.UnsetValue"/> para <see cref="TextRange.ApplyPropertyValue"/>
-    /// (o que lança <see cref="ArgumentException"/> com <c>NamedObject</c> no WPF) e preservando herança de tema.
+    /// (o que lança <see cref="ArgumentException"/> com <c>NamedObject</c> no WPF) e preservando herança dinâmica do tema.
     /// </summary>
     private void ClearPropertyOnTextRange(TextRange range, DependencyProperty property)
     {
@@ -3750,10 +4339,39 @@ public partial class RichNoteEditor : UserControl
 
         if (property == TextElement.ForegroundProperty)
         {
+            // Primeiro limpa runs/spans inteiramente contidos; se houver corte parcial de Run,
+            // aplica o brush sentinela para que o WPF divida o Run exatamente nas bordas da seleção
+            // e em seguida remove o valor local (ClearValue), restaurando 100% da herança dinâmica de TextPrimaryBrush!
             var clearedAll = ClearLocalPropertyOnContainedInlines(range, TextElement.ForegroundProperty);
-            if (!clearedAll && EditorBox.Foreground is not null)
+            if (!clearedAll)
             {
-                range.ApplyPropertyValue(TextElement.ForegroundProperty, EditorBox.Foreground);
+                range.ApplyPropertyValue(TextElement.ForegroundProperty, ClearForegroundSentinelBrush);
+                ClearSentinelForegroundInDocument(EditorBox.Document);
+            }
+        }
+    }
+
+    private static void ClearSentinelForegroundInDocument(FlowDocument? doc)
+    {
+        if (doc is null) return;
+        foreach (var para in doc.Blocks.OfType<Paragraph>())
+        {
+            ClearSentinelForegroundInInlines(para.Inlines);
+        }
+    }
+
+    private static void ClearSentinelForegroundInInlines(InlineCollection inlines)
+    {
+        foreach (var inline in inlines)
+        {
+            if (ReferenceEquals(inline.ReadLocalValue(TextElement.ForegroundProperty), ClearForegroundSentinelBrush))
+            {
+                inline.ClearValue(TextElement.ForegroundProperty);
+            }
+
+            if (inline is Span span)
+            {
+                ClearSentinelForegroundInInlines(span.Inlines);
             }
         }
     }
@@ -3888,6 +4506,7 @@ public partial class RichNoteEditor : UserControl
         try
         {
             EditorBox.Document = doc;
+            ApplyDocumentBaseForeground(doc);
             EditorBox.CaretPosition = doc.ContentEnd;
         }
         finally

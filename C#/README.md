@@ -1,4 +1,4 @@
-# Anotações Inteligente (v2.0.0 — Versão Oficial em C# / .NET 10 / WPF)
+# Anotações Inteligente (v2.0.1 — Versão Oficial em C# / .NET 10 / WPF)
 
 > **Identidade Oficial:** **Anotações Inteligente** *(anteriormente denominado DailyNotes / Diário de Anotações)*.  
 > **Projeto Oficial de Produção:** Esta pasta (`C#/`) é a versão oficial de desenvolvimento e produção. A versão anterior em Python (`../python/`) foi **descontinuada** e permanece preservada apenas como arquivo histórico de consulta, sem qualquer dependência em tempo de execução.
@@ -41,7 +41,8 @@ dotnet test DailyNotes.sln -c Release
 
 Saída gerada:
 - Pasta executável completa: `publish\Windows\AnotacoesInteligente.exe`
-- Pacote ZIP para distribuição / GitHub Release: `publish\AnotacoesInteligente-v2.0.0-win-x64.zip`
+- Pacote ZIP para distribuição / GitHub Release: `publish\AnotacoesInteligente-v2.0.1-win-x64.zip`
+- Instalador único: `publish\AnotacoesInteligente_Setup_v2.0.1.exe`
 
 ---
 

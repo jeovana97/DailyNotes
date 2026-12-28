@@ -8,6 +8,7 @@ namespace DailyNotes.Desktop.Themes;
 public interface IThemeManager
 {
     AppSettings CurrentSettings { get; }
+    event Action<AppSettings>? SettingsApplied;
     void ApplySettings(AppSettings settings);
 }
 
@@ -19,6 +20,7 @@ public interface IThemeManager
 public sealed class ThemeManager : IThemeManager
 {
     public AppSettings CurrentSettings { get; private set; } = AppSettings.CreateDefault();
+    public event Action<AppSettings>? SettingsApplied;
 
     public void ApplySettings(AppSettings settings)
     {
@@ -51,6 +53,7 @@ public sealed class ThemeManager : IThemeManager
         var app = System.Windows.Application.Current;
         if (app is null)
         {
+            SettingsApplied?.Invoke(sanitized);
             return;
         }
 
@@ -124,6 +127,8 @@ public sealed class ThemeManager : IThemeManager
             : FontWeights.Normal;
 
         res["MenuFontSize"] = (double)sanitized.TamanhoFonteMenu;
+
+        SettingsApplied?.Invoke(sanitized);
     }
 
     private static void SetBrush(ResourceDictionary resources, string key, string hex)

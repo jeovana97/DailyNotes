@@ -77,6 +77,14 @@
                             ToolTip="Voltar ao modo Somente Leitura"
                             Click="BtnBackToReadOnly_Click" />
 
+                    <Button x:Name="BtnCopy"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Content="📋 Copiar"
+                            Padding="12,7"
+                            Margin="0,0,8,0"
+                            ToolTip="Copiar trecho selecionado ou toda a anotação (com formatação e imagens)"
+                            Click="BtnCopy_Click" />
+
                     <Button x:Name="BtnOpenInModule"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Content="📂 Abrir no Diário"

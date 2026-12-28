@@ -275,8 +275,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
         else if (vm is NotesViewModel notesVm)
         {
-            long? openNoteId = long.TryParse(subSection, out var nid) ? nid : null;
-            await notesVm.ActivateAsync(CurrentUser, openNoteId);
+            long? openNoteId = null;
+            long? focusFolderId = null;
+            if (!string.IsNullOrWhiteSpace(subSection))
+            {
+                if (subSection.StartsWith("folder:", StringComparison.OrdinalIgnoreCase) &&
+                    long.TryParse(subSection["folder:".Length..], out var fid))
+                {
+                    focusFolderId = fid;
+                }
+                else if (long.TryParse(subSection, out var nid))
+                {
+                    openNoteId = nid;
+                }
+            }
+
+            await notesVm.ActivateAsync(CurrentUser, openNoteId, focusFolderId);
         }
         else if (vm is SearchViewModel searchVm)
         {
@@ -338,7 +352,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         "schedules" => _serviceProvider.GetRequiredService<SchedulesViewModel>(),
         "history" => CreateConfiguredHistoryViewModel(),
         "import" => CreateConfiguredImportViewModel(),
-        _ => new ModulePlaceholderViewModel("📓", "Anotações Inteligente", "v2.0.0", "Módulo em construção.", string.Empty)
+        _ => new ModulePlaceholderViewModel("📓", _paths.AppName, $"v{_paths.AppVersion}", "Módulo em construção.", string.Empty)
     };
 
     private DiaryViewModel CreateConfiguredDiaryViewModel()
@@ -373,7 +387,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     {
         var vm = _serviceProvider.GetRequiredService<ImportViewModel>();
         vm.NavigationRequested += (section, subSection) => _ = NavigateToSectionAsync(section, subSection);
+        vm.ImportCompleted += (isNotes, targetFolderId, lastNoteId) => _ = OnImportCompletedAsync(isNotes, targetFolderId);
         return vm;
+    }
+
+    private async Task OnImportCompletedAsync(bool isNotesDestination, long? targetFolderId)
+    {
+        if (isNotesDestination)
+        {
+            if (_viewCache.TryGetValue("notes", out var cachedNotes) && cachedNotes is NotesViewModel notesVm)
+            {
+                await notesVm.RefreshAfterExternalImportAsync(targetFolderId);
+            }
+        }
+        else
+        {
+            if (_viewCache.TryGetValue("diary", out var cachedDiary) && cachedDiary is DiaryViewModel diaryVm)
+            {
+                await diaryVm.RefreshAfterExternalImportAsync();
+            }
+        }
     }
 
     private SettingsViewModel CreateConfiguredSettingsViewModel()

@@ -219,7 +219,7 @@ public sealed class AppPaths : IAppPaths
             return $"{asmVersion.Major}.{asmVersion.Minor}.{Math.Max(0, asmVersion.Build)}";
         }
 
-        return "2.0.0";
+        return "2.0.1";
     }
 
     private static bool IsDirectoryWritable(string dirPath)

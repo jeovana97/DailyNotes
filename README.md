@@ -1,6 +1,6 @@
 # Anotações Inteligente
 
-> **Versão Oficial Atual:** **Anotações Inteligente `2.0.0`** — desenvolvida em **C# / .NET 10 LTS / WPF** (pasta [`C#/`](C#/)).  
+> **Versão Oficial Atual:** **Anotações Inteligente `2.0.1`** — desenvolvida em **C# / .NET 10 LTS / WPF** (pasta [`C#/`](C#/)).  
 > **Versão Anterior (Histórico):** A implementação original em Python (série `1.x` até `1.12.0`, anteriormente denominada *DailyNotes / Diário de Anotações*) permanece preservada em [`python/`](python/) apenas como referência histórica e **não recebe mais atualizações funcionais**.
 
 Aplicativo desktop Windows moderno e rápido para gerenciamento diário de anotações, organização hierárquica em pastas, editor de texto rico com imagens, pesquisa avançada instantânea, agendamentos/tarefas com notificações nativas e calendário unificado.
@@ -38,11 +38,11 @@ DailyNotes/ (Anotações Inteligente)
 │   │   ├── DailyNotes.Infrastructure/ # SQLite/Dapper, FTS5, segurança, backup e Windows APIs
 │   │   └── DailyNotes.Desktop/      # Interface WPF + MVVM (gera AnotacoesInteligente.exe)
 │   ├── tests/
-│   │   └── DailyNotes.Tests/        # Suíte automatizada xUnit + FluentAssertions (132 testes)
+│   │   └── DailyNotes.Tests/        # Suíte automatizada xUnit + FluentAssertions (144 testes)
 │   ├── docs/                        # Documentação de arquitetura, produção e auditoria
 │   ├── scripts/                     # Script oficial de build e publicação self-contained
 │   ├── publish/                     # [Local / Git-ignored] Saída de distribuição Windows/
-│   ├── VERSION                      # Versão oficial atual (2.0.0)
+│   ├── VERSION                      # Versão oficial atual (2.0.1)
 │   ├── CHANGELOG.md                 # Histórico da versão C#
 │   └── README.md                    # Documentação técnica detalhada da solução C#
 ├── python/                          # [HISTÓRICO CONGELADO] Versão anterior em Python (1.x)
@@ -78,11 +78,13 @@ dotnet test DailyNotes.sln -c Release
 
 Os arquivos prontos para distribuição serão gerados em:
 - Pasta executável completa: `C#\publish\Windows\AnotacoesInteligente.exe` (com todas as DLLs e recursos necessários).
-- Pacote compactado para distribuição/Release: `C#\publish\AnotacoesInteligente-v2.0.0-win-x64.zip`.
+- Pacote compactado para distribuição/Release: `C#\publish\AnotacoesInteligente-v2.0.1-win-x64.zip`.
+- Instalador executável único (atualização 1-clique): `C#\publish\AnotacoesInteligente_Setup_v2.0.1.exe`.
 
 ---
 
 ## Histórico de Versões
 
+- **`2.0.1` (2026-12-28) — Estabilização e Correções Gerais:** correções no botão Salvar, auto-salvamento do título, vinculação de pasta em novas notas, persistência de `TAB` (preservando listas multiníveis), leitor da Pesquisa Avançada (abertura no início + botão Copiar), atualização imediata na importação de notas, cores personalizadas do texto e restauração do menu de contexto do botão direito.
 - **`2.0.0` (2026-12-25) — Anotações Inteligente (C# / .NET 10 / WPF):** primeira versão oficial em C#, substituindo definitivamente a geração anterior em Python (`1.x`). Consulte o [CHANGELOG.md](CHANGELOG.md) para detalhes completos.
 - **Geração anterior em Python (`1.1.0` a `1.12.0`):** preservada em [`python/CHANGELOG.md`](python/CHANGELOG.md).

@@ -24,6 +24,8 @@ public partial class NotesView : UserControl
     private bool _didDragInCurrentPress;
     private long? _pendingAutoExpandFolderId;
 
+    internal bool IsAutosaveTimerRunning => _autosaveTimer.IsEnabled;
+
     public NotesView()
     {
         InitializeComponent();
@@ -82,19 +84,35 @@ public partial class NotesView : UserControl
         {
             if (_boundVm is not null) _boundVm.SpellStatusLabel = status;
         };
-        NoteEditor.SaveRequested += async (_, _) =>
-        {
-            _autosaveTimer.Stop();
-            _metricsTimer.Stop();
-            if (_boundVm is not null)
-            {
-                await _boundVm.SaveNoteAsync(silent: false);
-            }
-        };
+        NoteEditor.SaveRequested += async (_, _) => await ExecuteManualSaveAsync();
 
         DataContextChanged += NotesView_DataContextChanged;
         Unloaded += NotesView_Unloaded;
     }
+
+    private async Task ExecuteManualSaveAsync()
+    {
+        _autosaveTimer.Stop();
+        _metricsTimer.Stop();
+        if (_boundVm is not null)
+        {
+            await _boundVm.SaveNoteAsync(silent: false);
+        }
+    }
+
+    private void RestartAutosaveTimerIfEligible()
+    {
+        _autosaveTimer.Stop();
+        if (_boundVm is { AutoSaveEnabled: true, HasUnsavedChanges: true } &&
+            !string.IsNullOrWhiteSpace(_boundVm.NoteTitle))
+        {
+            _autosaveTimer.Start();
+        }
+    }
+
+    private void OnAutoSaveRequested() => RestartAutosaveTimerIfEligible();
+
+    private void OnAutoSaveCancelRequested() => _autosaveTimer.Stop();
 
     private void NotesView_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -104,14 +122,27 @@ public partial class NotesView : UserControl
         {
             _boundVm = vm;
             NoteEditor.ConfigureServices(vm.ImageService, vm.ClipboardService, vm.SpellCheckService, vm.ThumbnailCache);
-            NoteEditor.ConfigureDefaults(vm.DefaultNoteFontFamily, vm.DefaultNoteFontSize, vm.ImagesRootDirectory, vm.IsDarkTheme);
+            NoteEditor.ConfigureDefaults(vm.DefaultNoteFontFamily, vm.DefaultNoteFontSize, vm.ImagesRootDirectory, vm.IsDarkTheme, vm.DefaultTextColorHex);
             vm.CaptureEditorDocumentFunc = () => NoteEditor.ExtractDocument();
             vm.DocumentReloadRequested += OnDocumentReloadRequested;
             vm.NoteMovedVisualFeedbackRequested += OnNoteMovedVisualFeedbackRequested;
+            vm.AutoSaveRequested += OnAutoSaveRequested;
+            vm.AutoSaveCancelRequested += OnAutoSaveCancelRequested;
+            vm.ThemeDefaultsChanged += OnThemeDefaultsChanged;
 
             var (plain, json) = vm.GetCurrentDraftForViewBind();
             NoteEditor.LoadDocument(plain, json);
         }
+    }
+
+    private void OnThemeDefaultsChanged()
+    {
+        if (_boundVm is null) return;
+        NoteEditor.ApplyThemeDefaults(
+            _boundVm.DefaultNoteFontFamily,
+            _boundVm.DefaultNoteFontSize,
+            _boundVm.DefaultTextColorHex,
+            _boundVm.IsDarkTheme);
     }
 
     private void OnNoteMovedVisualFeedbackRequested(long movedNoteId)
@@ -134,7 +165,7 @@ public partial class NotesView : UserControl
 
         if (_boundVm is not null)
         {
-            NoteEditor.ConfigureDefaults(_boundVm.DefaultNoteFontFamily, _boundVm.DefaultNoteFontSize, _boundVm.ImagesRootDirectory, _boundVm.IsDarkTheme);
+            NoteEditor.ConfigureDefaults(_boundVm.DefaultNoteFontFamily, _boundVm.DefaultNoteFontSize, _boundVm.ImagesRootDirectory, _boundVm.IsDarkTheme, _boundVm.DefaultTextColorHex);
         }
 
         NoteEditor.LoadDocument(plainText, formattingJson);
@@ -153,10 +184,24 @@ public partial class NotesView : UserControl
         _metricsTimer.Stop();
         _metricsTimer.Start();
 
-        if (_boundVm.AutoSaveEnabled && !string.IsNullOrWhiteSpace(_boundVm.NoteTitle))
+        RestartAutosaveTimerIfEligible();
+    }
+
+    private async void TxtNoteTitle_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            _autosaveTimer.Stop();
-            _autosaveTimer.Start();
+            e.Handled = true;
+            await ExecuteManualSaveAsync();
+        }
+    }
+
+    private async void ExplorerList_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && ExplorerList.SelectedItem is ExplorerTreeRow row && _boundVm is not null)
+        {
+            e.Handled = true;
+            await _boundVm.ActivateTreeRowAsync(row);
         }
     }
 
@@ -174,6 +219,8 @@ public partial class NotesView : UserControl
             _didDragInCurrentPress = false;
             return;
         }
+
+        if (HasAncestor<ButtonBase>(e.OriginalSource as DependencyObject)) return;
 
         if (sender is FrameworkElement { DataContext: ExplorerTreeRow row } && _boundVm is not null)
         {
@@ -478,11 +525,11 @@ public partial class NotesView : UserControl
         if (row.IsFolder)
         {
             var miNewNote = new MenuItem { Header = "📄 Nova Nota nesta Pasta" };
-            miNewNote.Click += (_, _) => _boundVm.NewNoteCommand.Execute(row.Id);
+            miNewNote.Click += async (_, _) => await _boundVm.NewNoteInFolderAsync(row.Id);
             menu.Items.Add(miNewNote);
 
             var miNewSub = new MenuItem { Header = "📁 Nova Subpasta" };
-            miNewSub.Click += (_, _) => _boundVm.CreateFolderCommand.Execute(row.Id);
+            miNewSub.Click += async (_, _) => await _boundVm.CreateFolderInParentAsync(row.Id);
             menu.Items.Add(miNewSub);
 
             menu.Items.Add(new Separator());
@@ -552,6 +599,9 @@ public partial class NotesView : UserControl
         {
             _boundVm.DocumentReloadRequested -= OnDocumentReloadRequested;
             _boundVm.NoteMovedVisualFeedbackRequested -= OnNoteMovedVisualFeedbackRequested;
+            _boundVm.AutoSaveRequested -= OnAutoSaveRequested;
+            _boundVm.AutoSaveCancelRequested -= OnAutoSaveCancelRequested;
+            _boundVm.ThemeDefaultsChanged -= OnThemeDefaultsChanged;
             _boundVm.CaptureEditorDocumentFunc = null;
             _boundVm = null;
         }

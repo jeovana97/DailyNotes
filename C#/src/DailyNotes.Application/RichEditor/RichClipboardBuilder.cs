@@ -43,18 +43,30 @@ public static partial class RichClipboardBuilder
     {
         var fontList = new List<string> { string.IsNullOrWhiteSpace(baseFontFamily) ? "Segoe UI" : baseFontFamily.Trim() };
         var fontIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { [fontList[0]] = 0 };
+        var colorList = new List<string>();
+        var colorIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var line in lines)
         {
             foreach (var seg in line)
             {
-                if (seg is RichTextRunSegment run && !string.IsNullOrWhiteSpace(run.FontFamily))
+                if (seg is RichTextRunSegment run)
                 {
-                    var f = run.FontFamily.Trim();
-                    if (!fontIndex.ContainsKey(f))
+                    if (!string.IsNullOrWhiteSpace(run.FontFamily))
                     {
-                        fontIndex[f] = fontList.Count;
-                        fontList.Add(f);
+                        var f = run.FontFamily.Trim();
+                        if (!fontIndex.ContainsKey(f))
+                        {
+                            fontIndex[f] = fontList.Count;
+                            fontList.Add(f);
+                        }
+                    }
+
+                    var normHex = RichFormattingCodec.NormalizeHexColor(run.ForegroundHex);
+                    if (normHex is not null && !colorIndex.ContainsKey(normHex))
+                    {
+                        colorIndex[normHex] = colorList.Count + 1; // 1-based (\cf0 é automático)
+                        colorList.Add(normHex);
                     }
                 }
             }
@@ -67,6 +79,19 @@ public static partial class RichClipboardBuilder
             sb.Append(@"{\f").Append(i).Append(@"\fnil ").Append(EscapeRtfText(fontList[i])).Append(";}");
         }
         sb.Append('}');
+
+        if (colorList.Count > 0)
+        {
+            sb.Append(@"{\colortbl;");
+            foreach (var hex in colorList)
+            {
+                var r = Convert.ToInt32(hex.Substring(1, 2), 16);
+                var g = Convert.ToInt32(hex.Substring(3, 2), 16);
+                var b = Convert.ToInt32(hex.Substring(5, 2), 16);
+                sb.Append(@"\red").Append(r).Append(@"\green").Append(g).Append(@"\blue").Append(b).Append(';');
+            }
+            sb.Append('}');
+        }
 
         var baseHalfPt = (int)Math.Round(baseFontSize * 1.5);
         sb.Append(@"\viewkind4\uc1\pard\f0\fs").Append(baseHalfPt).Append(' ');
@@ -81,10 +106,13 @@ public static partial class RichClipboardBuilder
                 {
                     var fIdx = !string.IsNullOrWhiteSpace(run.FontFamily) && fontIndex.TryGetValue(run.FontFamily.Trim(), out var fi) ? fi : 0;
                     var fs = (int)Math.Round((run.FontSize ?? baseFontSize) * 1.5);
+                    var normHex = RichFormattingCodec.NormalizeHexColor(run.ForegroundHex);
+                    var cfIdx = normHex is not null && colorIndex.TryGetValue(normHex, out var ci) ? ci : 0;
 
                     sb.Append('{');
                     if (fIdx != 0) sb.Append(@"\f").Append(fIdx);
                     if (fs != baseHalfPt) sb.Append(@"\fs").Append(fs);
+                    if (cfIdx != 0) sb.Append(@"\cf").Append(cfIdx);
                     if (run.Bold) sb.Append(@"\b");
                     if (run.Italic) sb.Append(@"\i");
                     if (run.Underline) sb.Append(@"\ul");
@@ -187,6 +215,9 @@ public static partial class RichClipboardBuilder
                             styles.Add($"font-family:'{WebUtility.HtmlEncode(run.FontFamily)}',sans-serif");
                         if (run.FontSize.HasValue)
                             styles.Add($"font-size:{run.FontSize.Value}px");
+                        var normColor = RichFormattingCodec.NormalizeHexColor(run.ForegroundHex);
+                        if (normColor is not null)
+                            styles.Add($"color:{normColor}");
 
                         var content = encoded;
                         if (run.Overstrike) content = $"<s>{content}</s>";

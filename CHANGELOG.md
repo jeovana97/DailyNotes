@@ -6,6 +6,18 @@ Todas as alterações relevantes do projeto oficial **Anotações Inteligente** 
 
 ---
 
+## [2.0.1] - 2026-12-28 (Estabilização e Correções Gerais)
+
+### Fixed
+- **Notas & Pastas (Salvar, Auto-Save do Título e Pasta Destino):** corrigido o botão **💾 Salvar** desabilitado na criação/edição de notas, habilitado o auto-salvamento (5s) e `Ctrl+S` na edição do título, e corrigida a vinculação da pasta selecionada para que novas notas sejam gravadas na pasta escolhida (e não na Raiz).
+- **Persistência de `TAB` nas Notas:** corrigida a gravação do espaçamento/recuo aplicado com `TAB` e `Shift+TAB` em parágrafos comuns ao salvar e reabrir notas, mantendo 100% intacto o comportamento das listas multiníveis.
+- **Leitor da Pesquisa Avançada:** corrigida a abertura das notas para posicionar sempre no início do conteúdo (mantendo destaques e `F3` / `Shift+F3`) e restaurado o botão **📋 Copiar** com suporte a texto formatado e imagens.
+- **Importação de Notas:** corrigida a duplicação da pasta Raiz no seletor e adicionada atualização imediata da árvore de **Notas & Pastas** após importar documentos, exibindo as notas instantaneamente na pasta de destino.
+- **Cores Personalizadas do Texto:** corrigida a aplicação imediata da cor configurada pelo usuário (`CorTexto`) no editor de notas e no Diário, preservando cores aplicadas manualmente em trechos específicos ao buscar, salvar, reabrir e copiar/colar.
+- **Menu de Contexto do Botão Direito:** restaurado integralmente o menu de contexto temático no editor (Desfazer, Refazer, Recortar, Copiar, Copiar Tudo, Colar, Inserir Imagem, MAIÚSCULO/minúsculo, XML/SQL, Limpar Cores, Localizar, Selecionar Tudo e Corretor Ortográfico).
+
+---
+
 ## [2.0.0] - 2026-12-25 (Primeira Versão Oficial em C# / .NET 10 / WPF)
 
 ### Added

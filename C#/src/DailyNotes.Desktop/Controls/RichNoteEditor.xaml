@@ -452,6 +452,7 @@
                              FontFamily="{DynamicResource NoteFontFamily}"
                              FontSize="{DynamicResource NoteFontSize}"
                              PreviewKeyDown="EditorBox_PreviewKeyDown"
+                             PreviewMouseRightButtonDown="EditorBox_PreviewMouseRightButtonDown"
                              PreviewDragEnter="EditorBox_PreviewDragOver"
                              PreviewDragOver="EditorBox_PreviewDragOver"
                              PreviewDrop="EditorBox_PreviewDrop"

@@ -185,7 +185,7 @@
                            FontWeight="Bold"
                            Foreground="#0F172A" />
                 <TextBlock x:Name="TxtSubtitle"
-                           Text="Assistente de Instalação e Atualização • v2.0.0 (.NET 10 / WPF)"
+                           Text="Assistente de Instalação e Atualização • v2.0.1 (.NET 10 / WPF)"
                            FontSize="12.5"
                            Foreground="#64748B" />
             </StackPanel>

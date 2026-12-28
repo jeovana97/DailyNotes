@@ -2,6 +2,27 @@
 
 Todas as alterações relevantes da versão oficial em C#/.NET 10 são registradas neste arquivo, seguindo [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] - 2026-12-28 (Estabilização e Correções Gerais)
+
+### Fixed
+- **Botão Salvar, Auto-Salvamento do Título e Pasta da Nova Nota (`NotesView` / `NotesViewModel`)**:
+  - Corrigido o comando `SaveNoteCommand` (exposto sem parâmetros sobre `SaveNoteAsync()`) para manter o botão **💾 Salvar** sempre habilitado tanto no cadastro de novas notas quanto na edição, com proteção contra salvamentos concorrentes.
+  - Corrigido o auto-salvamento (5s) ao editar o título da nota (`NoteTitle`), adicionando também suporte ao atalho `Ctrl+S` diretamente no campo de título.
+  - Corrigida a vinculação da pasta selecionada ao gerar novas notas: selecionar uma pasta na árvore sincroniza imediatamente a pasta do editor em novas notas, preserva a seleção durante recargas (`ReloadExplorerDataAsync`) e evita envio indevido para a pasta Raiz.
+- **Persistência do Espaçamento com `TAB` (`RichNoteEditor`)**:
+  - Corrigida a persistência do espaçamento/recuo aplicado com `TAB` (e `Shift+TAB`) em parágrafos comuns, evitando que o comportamento transitório de indentação do WPF faça o recuo desaparecer ao salvar e reabrir a nota, preservando integralmente o funcionamento das listas multiníveis (numeradas e com marcadores).
+- **Abertura de Notas pela Pesquisa Avançada e Botão Copiar (`NoteReaderDialog` / `RichNoteEditor`)**:
+  - Corrigido o posicionamento inicial ao abrir notas pela Pesquisa Avançada para apresentar sempre o início do conteúdo (`ScrollToStart`), mantendo o destaque dos termos pesquisados e a navegação por `F3` / `Shift+F3`.
+  - Restaurado o botão **📋 Copiar** na janela de leitura da Pesquisa Avançada com cópia de trecho selecionado ou da nota inteira (preservando formatação rica e imagens) e feedback visual temporário.
+- **Importação de Notas e Sincronização de Pastas (`ImportViewModel` / `MainWindowViewModel` / `NotesViewModel`)**:
+  - Removida a duplicação da opção Raiz no seletor de pasta de importação.
+  - Adicionada sincronização automática entre **Importar Notas** e **Notas & Pastas** (`ImportCompleted` + `RefreshAfterExternalImportAsync` + recarga da árvore na reativação da tela), exibindo imediatamente as notas importadas na pasta de destino expandida, sem necessidade de reiniciar o aplicativo.
+- **Aplicação de Cores Personalizadas do Texto (`ThemeManager` / `RichNoteEditor` / `NotesView` / `DiaryView`)**:
+  - Corrigida a vinculação dinâmica da cor personalizada do texto (`CorTexto` → `TextPrimaryBrush`) no `FlowDocument` do editor e propagação imediata ao alterar ou salvar configurações.
+  - Corrigida a limpeza de destaques transitórios (Ctrl+F, sintaxe e *Cor automática*) com sentinela + `ClearValue` para não gravar cor fixa no `formatting_json`, preservando cores individuais aplicadas manualmente em trechos específicos ao salvar, reabrir e copiar/colar (incluindo RTF e HTML).
+- **Restauração do Menu de Contexto do Botão Direito (`RichNoteEditor` / `AppStyles.xaml`)**:
+  - Restaurado o menu de contexto síncrono e temático no editor de notas (com posicionamento sob o clique direito e suporte a modo edição e somente leitura), recuperando todas as opções da versão anterior: sugestões ortográficas, Desfazer, Refazer, Recortar, Copiar, Copiar Tudo, Colar, Inserir Imagem, Converter para MAIÚSCULO/minúsculo, Formatar XML/SQL, Limpar Cores de Sintaxe, Localizar, Selecionar Tudo e alternância do Corretor Ortográfico.
+
 ## [2.0.0] - 2026-12-25 (Primeira Versão Oficial de Produção — Anotações Inteligente em C#)
 
 ### Added

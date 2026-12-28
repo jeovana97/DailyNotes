@@ -35,7 +35,7 @@ public partial class WhatsNewDialog : Window
             dir = dir.Parent;
         }
 
-        return "Anotações Inteligente v2.0.0 (.NET 10 LTS / WPF)\n\n" +
+        return "Anotações Inteligente v2.0.1 (.NET 10 LTS / WPF)\n\n" +
                "• Primeira versão oficial de produção em C# / .NET 10 LTS + WPF + MVVM + SQLite WAL + Dapper.\n" +
                "• 100% de preservação dos dados, segurança Argon2id/DPAPI, formatação rica e imagens.\n" +
                "• Desempenho otimizado com CTEs, FTS5 Trigram, listas virtualizadas e operações assíncronas.";

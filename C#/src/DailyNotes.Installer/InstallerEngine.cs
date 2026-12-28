@@ -43,7 +43,7 @@ public static class InstallerEngine
         var ver = Assembly.GetExecutingAssembly().GetName().Version;
         return ver is not null && ver.Major > 0
             ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}"
-            : "2.0.0";
+            : "2.0.1";
     }
 
     public static string GetDefaultInstallDir()

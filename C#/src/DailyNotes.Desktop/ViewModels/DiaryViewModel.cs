@@ -35,6 +35,7 @@ public sealed partial class DiaryViewModel : ViewModelBase
 
     public event Action<string, string>? DocumentReloadRequested;
     public event Action<string>? NavigationRequested;
+    public event Action? ThemeDefaultsChanged;
     public Func<(string PlainText, string FormattingJson)>? CaptureEditorDocumentFunc { get; set; }
 
     [ObservableProperty]
@@ -76,6 +77,7 @@ public sealed partial class DiaryViewModel : ViewModelBase
 
     public string DefaultNoteFontFamily => _themeManager.CurrentSettings.FonteAnotacao;
     public int DefaultNoteFontSize => _themeManager.CurrentSettings.TamanhoFonteAnotacao;
+    public string DefaultTextColorHex => _themeManager.CurrentSettings.CorTexto;
     public bool IsDarkTheme => string.Equals(_themeManager.CurrentSettings.AppearanceMode, "dark", StringComparison.OrdinalIgnoreCase);
     public string ImagesRootDirectory => _paths.ImagesDirectory;
 
@@ -99,6 +101,8 @@ public sealed partial class DiaryViewModel : ViewModelBase
         ClipboardService = clipboardService;
         SpellCheckService = spellCheckService;
         ThumbnailCache = thumbnailCache;
+
+        _themeManager.SettingsApplied += _ => ThemeDefaultsChanged?.Invoke();
     }
 
     public async Task ActivateAsync(User currentUser, string? targetDateIso = null)
@@ -157,8 +161,19 @@ public sealed partial class DiaryViewModel : ViewModelBase
             return;
         }
 
-        // Reabertura de tela em cache: restaura rascunho atual (inclusive não salvo!)
+        // Reabertura de tela em cache: aplica configurações atuais e restaura rascunho (inclusive não salvo!)
+        ThemeDefaultsChanged?.Invoke();
         DocumentReloadRequested?.Invoke(_draftContent, _draftFormattingJson);
+    }
+
+    public async Task RefreshAfterExternalImportAsync()
+    {
+        if (_currentUser is null) return;
+        await RefreshAdjacentDatesAsync();
+        if (!HasUnsavedChanges)
+        {
+            await LoadDateInternalAsync(CurrentDateIso);
+        }
     }
 
     private void SelectTargetUserSilently(long targetUserId)

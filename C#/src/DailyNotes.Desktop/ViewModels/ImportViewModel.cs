@@ -30,8 +30,11 @@ public sealed partial class ImportViewModel : ViewModelBase
 
     private User? _currentUser;
     private CancellationTokenSource? _importCts;
+    private long? _lastImportedFolderId;
+    private long? _lastImportedNoteId;
 
     public event Action<string, string?>? NavigationRequested;
+    public event Action<bool, long?, long?>? ImportCompleted;
 
     public IReadOnlyList<ConflictOptionDto> ConflictOptions { get; } =
     [
@@ -109,15 +112,24 @@ public sealed partial class ImportViewModel : ViewModelBase
 
         await Task.WhenAll(foldersTask, lastTask, countTask);
 
+        var hadPrevSelection = SelectedFolderOption is not null;
         var prevFolderId = SelectedFolderOption?.FolderId;
+
         FolderOptions.Clear();
-        FolderOptions.Add(new FolderOptionDto(null, "📁 Raiz (Sem pasta)", "Raiz (Sem pasta)", 0, false));
-        foreach (var opt in foldersTask.Result)
+        var options = foldersTask.Result;
+        if (!options.Any(o => !o.FolderId.HasValue))
+        {
+            FolderOptions.Add(new FolderOptionDto(null, "📁 Sem pasta (Raiz)", "Raiz", 0, false));
+        }
+
+        foreach (var opt in options)
         {
             FolderOptions.Add(opt);
         }
 
-        SelectedFolderOption = FolderOptions.FirstOrDefault(o => o.FolderId == prevFolderId) ?? FolderOptions[0];
+        SelectedFolderOption = hadPrevSelection
+            ? (FolderOptions.FirstOrDefault(o => o.FolderId == prevFolderId) ?? FolderOptions.FirstOrDefault())
+            : FolderOptions.FirstOrDefault();
         TotalImportsHistoryCount = countTask.Result;
 
         var last = lastTask.Result;
@@ -160,7 +172,12 @@ public sealed partial class ImportViewModel : ViewModelBase
             explicitIso = d.ToString("yyyy-MM-dd");
         }
 
-        await RunImportBatchAsync(async (progress, ct) =>
+        var targetFolderId = SelectedFolderOption?.FolderId;
+        var targetFolderPath = SelectedFolderOption?.FullPath ?? "Raiz (Sem pasta)";
+        var conflictPolicy = SelectedConflictOption.Policy;
+        var isNotes = IsNotesDestination;
+
+        await RunImportBatchAsync(isNotes, targetFolderId, async (progress, ct) =>
         {
             var details = new List<ImportItemResultDto>(files.Length);
             int imported = 0, skipped = 0, errors = 0;
@@ -172,9 +189,9 @@ public sealed partial class ImportViewModel : ViewModelBase
                 var fp = files[i];
                 progress.Report(new ImportProgressDto(i + 1, files.Length, System.IO.Path.GetFileName(fp)));
 
-                var res = IsNotesDestination
-                    ? await _importService.ImportNoteFileAsync(_currentUser, fp, SelectedFolderOption?.FolderId, SelectedConflictOption.Policy, ct)
-                    : await _importService.ImportDiaryFileAsync(_currentUser, fp, SelectedConflictOption.Policy, files.Length == 1 ? explicitIso : null, ct);
+                var res = isNotes
+                    ? await _importService.ImportNoteFileAsync(_currentUser, fp, targetFolderId, conflictPolicy, ct)
+                    : await _importService.ImportDiaryFileAsync(_currentUser, fp, conflictPolicy, files.Length == 1 ? explicitIso : null, ct);
 
                 details.Add(res);
                 switch (res.Status)
@@ -189,7 +206,7 @@ public sealed partial class ImportViewModel : ViewModelBase
             }
 
             return new ImportBatchResultDto(files.Length, imported, skipped, errors,
-                IsNotesDestination ? (SelectedFolderOption?.FullPath ?? "Raiz") : "Diário", lastNoteId, details);
+                isNotes ? targetFolderPath : "Diário", lastNoteId, details);
         });
     }
 
@@ -203,9 +220,13 @@ public sealed partial class ImportViewModel : ViewModelBase
             : "Selecione a pasta com arquivos datados para importar no Diário");
         if (string.IsNullOrWhiteSpace(folder)) return;
 
-        await RunImportBatchAsync((progress, ct) => IsNotesDestination
-            ? _importService.ImportFolderToNotesAsync(_currentUser, folder, SelectedFolderOption?.FolderId, SelectedConflictOption.Policy, progress, ct)
-            : _importService.ImportFolderToDiaryAsync(_currentUser, folder, SelectedConflictOption.Policy, progress, ct));
+        var targetFolderId = SelectedFolderOption?.FolderId;
+        var conflictPolicy = SelectedConflictOption.Policy;
+        var isNotes = IsNotesDestination;
+
+        await RunImportBatchAsync(isNotes, targetFolderId, (progress, ct) => isNotes
+            ? _importService.ImportFolderToNotesAsync(_currentUser, folder, targetFolderId, conflictPolicy, progress, ct)
+            : _importService.ImportFolderToDiaryAsync(_currentUser, folder, conflictPolicy, progress, ct));
     }
 
     [RelayCommand]
@@ -217,10 +238,29 @@ public sealed partial class ImportViewModel : ViewModelBase
     [RelayCommand]
     private void OpenDestinationModule()
     {
-        NavigationRequested?.Invoke(IsNotesDestination ? "notes" : "diary", null);
+        if (IsNotesDestination)
+        {
+            string? subSection = null;
+            if (LastBatchImported == 1 && _lastImportedNoteId.HasValue)
+            {
+                subSection = _lastImportedNoteId.Value.ToString();
+            }
+            else if (_lastImportedFolderId.HasValue)
+            {
+                subSection = $"folder:{_lastImportedFolderId.Value}";
+            }
+
+            NavigationRequested?.Invoke("notes", subSection);
+            return;
+        }
+
+        NavigationRequested?.Invoke("diary", null);
     }
 
-    private async Task RunImportBatchAsync(Func<IProgress<ImportProgressDto>, CancellationToken, Task<ImportBatchResultDto>> work)
+    private async Task RunImportBatchAsync(
+        bool isNotesDestination,
+        long? targetFolderId,
+        Func<IProgress<ImportProgressDto>, CancellationToken, Task<ImportBatchResultDto>> work)
     {
         _importCts?.Cancel();
         _importCts?.Dispose();
@@ -246,6 +286,17 @@ public sealed partial class ImportViewModel : ViewModelBase
             LastBatchSkipped = result.Skipped;
             LastBatchErrors = result.Errors;
 
+            if (isNotesDestination)
+            {
+                _lastImportedFolderId = targetFolderId;
+                _lastImportedNoteId = result.LastNoteId;
+            }
+            else
+            {
+                _lastImportedFolderId = null;
+                _lastImportedNoteId = null;
+            }
+
             foreach (var d in result.Details)
             {
                 var (icon, hex) = d.Status switch
@@ -263,6 +314,11 @@ public sealed partial class ImportViewModel : ViewModelBase
                 : $"Concluído: {result.Imported} importado(s), {result.Skipped} ignorado(s), {result.Errors} erro(s).";
 
             await ReloadFoldersAndHistoryAsync();
+
+            if (result.Imported > 0)
+            {
+                ImportCompleted?.Invoke(isNotesDestination, targetFolderId, result.LastNoteId);
+            }
         }
         catch (OperationCanceledException)
         {

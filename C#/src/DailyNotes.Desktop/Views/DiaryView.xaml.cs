@@ -63,13 +63,24 @@ public partial class DiaryView : UserControl
         {
             _boundVm = vm;
             NoteEditor.ConfigureServices(vm.ImageService, vm.ClipboardService, vm.SpellCheckService, vm.ThumbnailCache);
-            NoteEditor.ConfigureDefaults(vm.DefaultNoteFontFamily, vm.DefaultNoteFontSize, vm.ImagesRootDirectory, vm.IsDarkTheme);
+            NoteEditor.ConfigureDefaults(vm.DefaultNoteFontFamily, vm.DefaultNoteFontSize, vm.ImagesRootDirectory, vm.IsDarkTheme, vm.DefaultTextColorHex);
             vm.CaptureEditorDocumentFunc = () => NoteEditor.ExtractDocument();
             vm.DocumentReloadRequested += OnDocumentReloadRequested;
+            vm.ThemeDefaultsChanged += OnThemeDefaultsChanged;
 
             var (plain, json) = vm.GetCurrentDraftForViewBind();
             NoteEditor.LoadDocument(plain, json);
         }
+    }
+
+    private void OnThemeDefaultsChanged()
+    {
+        if (_boundVm is null) return;
+        NoteEditor.ApplyThemeDefaults(
+            _boundVm.DefaultNoteFontFamily,
+            _boundVm.DefaultNoteFontSize,
+            _boundVm.DefaultTextColorHex,
+            _boundVm.IsDarkTheme);
     }
 
     private void OnDocumentReloadRequested(string plainText, string formattingJson)
@@ -79,7 +90,7 @@ public partial class DiaryView : UserControl
 
         if (_boundVm is not null)
         {
-            NoteEditor.ConfigureDefaults(_boundVm.DefaultNoteFontFamily, _boundVm.DefaultNoteFontSize, _boundVm.ImagesRootDirectory, _boundVm.IsDarkTheme);
+            NoteEditor.ConfigureDefaults(_boundVm.DefaultNoteFontFamily, _boundVm.DefaultNoteFontSize, _boundVm.ImagesRootDirectory, _boundVm.IsDarkTheme, _boundVm.DefaultTextColorHex);
         }
 
         NoteEditor.LoadDocument(plainText, formattingJson);
@@ -129,6 +140,7 @@ public partial class DiaryView : UserControl
         if (_boundVm is not null)
         {
             _boundVm.DocumentReloadRequested -= OnDocumentReloadRequested;
+            _boundVm.ThemeDefaultsChanged -= OnThemeDefaultsChanged;
             _boundVm.CaptureEditorDocumentFunc = null;
             _boundVm = null;
         }

@@ -39,6 +39,9 @@ public sealed partial class ExplorerTreeRow : ObservableObject
     private bool _isSelected;
 
     [ObservableProperty]
+    private bool _isActiveFolder;
+
+    [ObservableProperty]
     private bool _isDragging;
 
     [ObservableProperty]
@@ -76,6 +79,7 @@ public sealed partial class NotesViewModel : ViewModelBase
     private string _draftContent = string.Empty;
     private string _draftFormattingJson = string.Empty;
     private bool _syncingEditorFields;
+    private bool _isSavingNote;
 
     // Estado de arrastar e soltar (Drag & Drop) de notas entre pastas
     private long? _draggingNoteId;
@@ -87,6 +91,9 @@ public sealed partial class NotesViewModel : ViewModelBase
     public event Action<string, string>? DocumentReloadRequested;
     public event Action<string>? NavigationRequested;
     public event Action<long>? NoteMovedVisualFeedbackRequested;
+    public event Action? AutoSaveRequested;
+    public event Action? AutoSaveCancelRequested;
+    public event Action? ThemeDefaultsChanged;
     public Func<(string PlainText, string FormattingJson)>? CaptureEditorDocumentFunc { get; set; }
 
     [ObservableProperty] private string _searchTitleQuery = string.Empty;
@@ -120,6 +127,7 @@ public sealed partial class NotesViewModel : ViewModelBase
 
     public string DefaultNoteFontFamily => _themeManager.CurrentSettings.FonteAnotacao;
     public int DefaultNoteFontSize => _themeManager.CurrentSettings.TamanhoFonteAnotacao;
+    public string DefaultTextColorHex => _themeManager.CurrentSettings.CorTexto;
     public bool IsDarkTheme => string.Equals(_themeManager.CurrentSettings.AppearanceMode, "dark", StringComparison.OrdinalIgnoreCase);
     public string ImagesRootDirectory => _paths.ImagesDirectory;
 
@@ -143,9 +151,11 @@ public sealed partial class NotesViewModel : ViewModelBase
         ClipboardService = clipboardService;
         SpellCheckService = spellCheckService;
         ThumbnailCache = thumbnailCache;
+
+        _themeManager.SettingsApplied += _ => ThemeDefaultsChanged?.Invoke();
     }
 
-    public async Task ActivateAsync(User currentUser, long? openNoteId = null)
+    public async Task ActivateAsync(User currentUser, long? openNoteId = null, long? focusFolderId = null)
     {
         var userChanged = _currentUser is null || _currentUser.Id != currentUser.Id;
         _currentUser = currentUser;
@@ -163,6 +173,11 @@ public sealed partial class NotesViewModel : ViewModelBase
             {
                 await OpenNoteByIdAsync(openNoteId.Value);
             }
+            else if (focusFolderId.HasValue)
+            {
+                ExpandAncestorsOf(focusFolderId.Value);
+                PrepareNewNoteState(focusFolderId.Value);
+            }
             else
             {
                 PrepareNewNoteState(ActiveFolderId);
@@ -177,16 +192,58 @@ public sealed partial class NotesViewModel : ViewModelBase
             return;
         }
 
-        // Reabertura em cache: restaura rascunho atual (inclusive alterações não salvas!)
+        // Sempre sincroniza pastas/notas com o banco (reflete importações ou edições externas imediatamente),
+        // preservando integralmente o rascunho atual (inclusive alterações não salvas!).
+        await ReloadExplorerDataAsync();
+
+        if (focusFolderId.HasValue)
+        {
+            ExpandAncestorsOf(focusFolderId.Value);
+            ActiveFolderId = focusFolderId.Value;
+            if (!_editingNoteId.HasValue && !HasUnsavedChanges)
+            {
+                SyncSelectedEditorFolder(focusFolderId.Value);
+            }
+            UpdateActiveLocationLabel();
+            RebuildVisibleTreeInMemory();
+        }
+
+        ThemeDefaultsChanged?.Invoke();
         DocumentReloadRequested?.Invoke(_draftContent, _draftFormattingJson);
+    }
+
+    /// <summary>
+    /// Atualiza imediatamente a árvore de pastas e a listagem de notas após importação realizada
+    /// no módulo Importar Notas, expandindo a pasta de destino sem perder rascunhos abertos.
+    /// </summary>
+    public async Task RefreshAfterExternalImportAsync(long? targetFolderId)
+    {
+        if (_currentUser is null) return;
+
+        await ReloadExplorerDataAsync();
+
+        if (targetFolderId.HasValue)
+        {
+            ExpandAncestorsOf(targetFolderId.Value);
+            if (!_editingNoteId.HasValue && !HasUnsavedChanges)
+            {
+                ActiveFolderId = targetFolderId.Value;
+                SyncSelectedEditorFolder(targetFolderId.Value);
+            }
+            UpdateActiveLocationLabel();
+            RebuildVisibleTreeInMemory();
+        }
     }
 
     public (string PlainText, string FormattingJson) GetCurrentDraftForViewBind() =>
         (_draftContent, _draftFormattingJson);
 
-    public async Task ReloadExplorerDataAsync()
+    public async Task ReloadExplorerDataAsync(long? preferredEditorFolderId = null, bool usePreferredEditorFolder = false)
     {
         if (_currentUser is null) return;
+
+        var previousSelectedFolder = SelectedEditorFolder;
+        var hasExplicitPreviousSelection = previousSelectedFolder is not null;
 
         var foldersTask = _noteService.ListFoldersAsync(_currentUser.Id);
         var notesTask = _noteService.ListNoteSummariesAsync(_currentUser.Id);
@@ -199,6 +256,10 @@ public sealed partial class NotesViewModel : ViewModelBase
         _folderPathMap = NoteService.BuildFolderPathMap(_allFolders);
         TotalNotesCount = _allNoteSummaries.Count;
 
+        var targetFolderId = usePreferredEditorFolder
+            ? preferredEditorFolderId
+            : (hasExplicitPreviousSelection ? previousSelectedFolder!.FolderId : ActiveFolderId);
+
         _syncingEditorFields = true;
         try
         {
@@ -208,7 +269,6 @@ public sealed partial class NotesViewModel : ViewModelBase
                 FolderOptions.Add(opt);
             }
 
-            var targetFolderId = SelectedEditorFolder?.FolderId ?? ActiveFolderId;
             SelectedEditorFolder = FolderOptions.FirstOrDefault(o => o.FolderId == targetFolderId) ?? FolderOptions.FirstOrDefault();
         }
         finally
@@ -293,6 +353,7 @@ public sealed partial class NotesViewModel : ViewModelBase
                         IsExpanded = isExpanded,
                         NoteCount = noteCount,
                         IsSelected = ActiveFolderId == folder.Id && !_editingNoteId.HasValue,
+                        IsActiveFolder = ActiveFolderId == folder.Id && _editingNoteId.HasValue,
                         IsDragTarget = IsDraggingNote && _dragTargetFolderId == folder.Id
                     });
 
@@ -350,6 +411,31 @@ public sealed partial class NotesViewModel : ViewModelBase
         if (_syncingEditorFields) return;
         HasUnsavedChanges = true;
         SaveStatusLabel = "⚪ Alterações não salvas *";
+        ScheduleOrCancelAutoSave();
+    }
+
+    partial void OnAutoSaveEnabledChanged(bool value)
+    {
+        if (value)
+        {
+            ScheduleOrCancelAutoSave();
+        }
+        else
+        {
+            AutoSaveCancelRequested?.Invoke();
+        }
+    }
+
+    private void ScheduleOrCancelAutoSave()
+    {
+        if (AutoSaveEnabled && HasUnsavedChanges && !string.IsNullOrWhiteSpace(NoteTitle))
+        {
+            AutoSaveRequested?.Invoke();
+        }
+        else
+        {
+            AutoSaveCancelRequested?.Invoke();
+        }
     }
 
     partial void OnSelectedEditorFolderChanged(FolderOptionDto? value)
@@ -364,7 +450,23 @@ public sealed partial class NotesViewModel : ViewModelBase
         else
         {
             ActiveFolderId = value.FolderId;
+            ExpandAncestorsOf(value.FolderId);
             UpdateActiveLocationLabel();
+            RebuildVisibleTreeInMemory();
+        }
+    }
+
+    private void SyncSelectedEditorFolder(long? folderId)
+    {
+        _syncingEditorFields = true;
+        try
+        {
+            SelectedEditorFolder = FolderOptions.FirstOrDefault(o => o.FolderId == folderId)
+                ?? FolderOptions.FirstOrDefault();
+        }
+        finally
+        {
+            _syncingEditorFields = false;
         }
     }
 
@@ -397,6 +499,10 @@ public sealed partial class NotesViewModel : ViewModelBase
     private void SelectRootFolder()
     {
         ActiveFolderId = null;
+        if (!_editingNoteId.HasValue)
+        {
+            SyncSelectedEditorFolder(null);
+        }
         UpdateActiveLocationLabel();
         RebuildVisibleTreeInMemory();
     }
@@ -409,6 +515,10 @@ public sealed partial class NotesViewModel : ViewModelBase
         if (row.IsFolder)
         {
             ActiveFolderId = row.Id;
+            if (!_editingNoteId.HasValue)
+            {
+                SyncSelectedEditorFolder(row.Id);
+            }
             UpdateActiveLocationLabel();
             if (!_expandedFolderIds.Add(row.Id))
             {
@@ -474,20 +584,23 @@ public sealed partial class NotesViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private async Task NewNoteAsync(long? targetFolderId = null)
+    public Task NewNoteAsync() => NewNoteInFolderAsync(ActiveFolderId);
+
+    public async Task NewNoteInFolderAsync(long? targetFolderId)
     {
         if (!await ConfirmResolveUnsavedChangesAsync("Existem alterações não salvas na nota atual.\nDeseja salvá-las antes de criar uma nova nota?"))
         {
             return;
         }
 
-        PrepareNewNoteState(targetFolderId ?? ActiveFolderId);
+        PrepareNewNoteState(targetFolderId);
     }
 
     private void PrepareNewNoteState(long? folderId)
     {
         _editingNoteId = null;
         ActiveFolderId = folderId;
+        ExpandAncestorsOf(folderId);
 
         _syncingEditorFields = true;
         try
@@ -504,6 +617,7 @@ public sealed partial class NotesViewModel : ViewModelBase
             _syncingEditorFields = false;
         }
 
+        AutoSaveCancelRequested?.Invoke();
         SaveStatusLabel = "📝 Nova nota (digite o nome para salvar)";
         UpdateActiveLocationLabel();
         UpdateMetrics(string.Empty, string.Empty);
@@ -512,9 +626,11 @@ public sealed partial class NotesViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    public async Task<bool> SaveNoteAsync(bool silent = false)
+    public Task<bool> SaveNoteAsync() => SaveNoteAsync(silent: false);
+
+    public async Task<bool> SaveNoteAsync(bool silent)
     {
-        if (_currentUser is null) return false;
+        if (_currentUser is null || _isSavingNote) return false;
 
         if (CaptureEditorDocumentFunc is not null)
         {
@@ -533,12 +649,15 @@ public sealed partial class NotesViewModel : ViewModelBase
             return false;
         }
 
+        _isSavingNote = true;
         IsBusy = true;
         SaveStatusLabel = "⏳ Salvando...";
         try
         {
-            var folderId = SelectedEditorFolder?.FolderId;
             var isNew = !_editingNoteId.HasValue || _editingNoteId.Value <= 0;
+            var folderId = isNew
+                ? (SelectedEditorFolder is not null ? SelectedEditorFolder.FolderId : ActiveFolderId)
+                : SelectedEditorFolder?.FolderId;
 
             var res = await _noteService.SaveNoteAsync(
                 _currentUser.Id,
@@ -556,15 +675,20 @@ public sealed partial class NotesViewModel : ViewModelBase
             }
 
             _editingNoteId = res.Value.Id;
+            if (isNew)
+            {
+                ActiveFolderId = res.Value.FolderId;
+            }
             HasSavedNoteLoaded = true;
             HasUnsavedChanges = false;
+            AutoSaveCancelRequested?.Invoke();
             SaveStatusLabel = $"🟢 Salvo às {DateTime.Now:HH:mm:ss}";
             UpdateMetrics(_draftContent, _draftFormattingJson);
 
             if (isNew)
             {
-                ExpandAncestorsOf(folderId);
-                await ReloadExplorerDataAsync();
+                ExpandAncestorsOf(res.Value.FolderId);
+                await ReloadExplorerDataAsync(preferredEditorFolderId: res.Value.FolderId, usePreferredEditorFolder: true);
             }
             else
             {
@@ -587,6 +711,7 @@ public sealed partial class NotesViewModel : ViewModelBase
         }
         finally
         {
+            _isSavingNote = false;
             IsBusy = false;
         }
     }
@@ -596,15 +721,24 @@ public sealed partial class NotesViewModel : ViewModelBase
     // =========================================================================
 
     [RelayCommand]
-    private async Task CreateFolderAsync(long? parentId = null)
+    public Task CreateFolderAsync() => CreateFolderInParentAsync(ActiveFolderId);
+
+    public async Task CreateFolderInParentAsync(long? parentId)
     {
         if (_currentUser is null) return;
-        var created = _dialogService.ShowFolderDialog(_currentUser.Id, parentId ?? ActiveFolderId);
+        var created = _dialogService.ShowFolderDialog(_currentUser.Id, parentId);
         if (created is not null)
         {
             ExpandAncestorsOf(created.Id);
             ActiveFolderId = created.Id;
-            await ReloadExplorerDataAsync();
+            if (!_editingNoteId.HasValue)
+            {
+                await ReloadExplorerDataAsync(preferredEditorFolderId: created.Id, usePreferredEditorFolder: true);
+            }
+            else
+            {
+                await ReloadExplorerDataAsync();
+            }
         }
     }
 

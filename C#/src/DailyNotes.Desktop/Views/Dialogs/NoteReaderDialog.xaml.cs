@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DailyNotes.Application.Abstractions;
 using DailyNotes.Application.DTOs;
 using DailyNotes.Application.Services;
@@ -37,6 +38,7 @@ public partial class NoteReaderDialog : Window
     private bool _wasEdited;
     private string? _navigateSectionKey;
     private string? _navigateSubSection;
+    private readonly DispatcherTimer _copyFeedbackTimer;
 
     public NoteReaderOutcome Outcome => new(_wasEdited, _navigateSectionKey, _navigateSubSection);
 
@@ -69,12 +71,20 @@ public partial class NoteReaderDialog : Window
         var isDark = string.Equals(settings.AppearanceMode, "dark", StringComparison.OrdinalIgnoreCase);
 
         NoteEditor.ConfigureServices(imageService, clipboardService, spellCheckService, thumbnailCache);
-        NoteEditor.ConfigureDefaults(settings.FonteAnotacao, settings.TamanhoFonteAnotacao, _paths.ImagesDirectory, isDark);
+        NoteEditor.ConfigureDefaults(settings.FonteAnotacao, settings.TamanhoFonteAnotacao, _paths.ImagesDirectory, isDark, settings.CorTexto);
         NoteEditor.IsReadOnly = true;
 
         NoteEditor.ContentModified += OnEditorContentModified;
         NoteEditor.SaveRequested += (_, _) => _ = SaveChangesAsync();
         NoteEditor.FindStateChanged += OnFindStateChanged;
+
+        _copyFeedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+        _copyFeedbackTimer.Tick += (_, _) =>
+        {
+            _copyFeedbackTimer.Stop();
+            BtnCopy.Content = "📋 Copiar";
+        };
+        Closed += (_, _) => _copyFeedbackTimer.Stop();
 
         ConfigureInitialHeader();
     }
@@ -116,6 +126,8 @@ public partial class NoteReaderDialog : Window
         await LoadFullDocumentAsync();
     }
 
+    internal Task LoadFullDocumentForTestAsync() => LoadFullDocumentAsync();
+
     private async Task LoadFullDocumentAsync()
     {
         try
@@ -145,12 +157,16 @@ public partial class NoteReaderDialog : Window
 
             if (!string.IsNullOrWhiteSpace(_initialQuery))
             {
-                NoteEditor.HighlightExternalQuery(_initialQuery);
+                // Destaca todas as ocorrências (permitindo F3 / Shift+F3), mas mantém a abertura posicionada no início da nota
+                NoteEditor.HighlightExternalQuery(_initialQuery, scrollToFirstMatch: false);
             }
             else
             {
                 OnFindStateChanged(0, 0);
             }
+
+            NoteEditor.ScrollToStart();
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => NoteEditor.ScrollToStart());
         }
         catch (Exception ex)
         {
@@ -216,7 +232,7 @@ public partial class NoteReaderDialog : Window
             }
 
             TxtStatus.Text = "✏️ Edição liberada — clique em Salvar (Ctrl+S) para gravar";
-            NoteEditor.FocusEditorAtEnd();
+            NoteEditor.FocusEditorPreservingPosition();
         }
         else
         {
@@ -346,6 +362,19 @@ public partial class NoteReaderDialog : Window
         DialogResult = true;
         Close();
     }
+
+    private void BtnCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (CopyContentToClipboard())
+        {
+            BtnCopy.Content = "✅ Copiado!";
+            TxtStatus.Text = "📋 Conteúdo copiado para a área de transferência.";
+            _copyFeedbackTimer.Stop();
+            _copyFeedbackTimer.Start();
+        }
+    }
+
+    internal bool CopyContentToClipboard() => NoteEditor.CopySelectionOrAllToClipboard();
 
     private void BtnPrevMatch_Click(object sender, RoutedEventArgs e) => NoteEditor.NavigatePreviousMatch();
     private void BtnNextMatch_Click(object sender, RoutedEventArgs e) => NoteEditor.NavigateNextMatch();

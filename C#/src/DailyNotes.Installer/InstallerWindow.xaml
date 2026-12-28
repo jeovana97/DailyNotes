@@ -3,15 +3,169 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Instalador — Anotações Inteligente"
         Icon="pack://application:,,,/AnotacoesInteligente_Setup;component/Assets/icon.ico"
-        Width="560"
-        Height="470"
+        Width="600"
+        MinWidth="560"
+        MinHeight="520"
+        MaxHeight="700"
+        SizeToContent="Height"
         ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         Background="#F8FAFC"
         Foreground="#0F172A"
         FontFamily="Segoe UI"
         Loaded="Window_Loaded">
-    <Grid Margin="22">
+    <Window.Resources>
+        <Style x:Key="InstallerPrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#2563EB" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#2563EB" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="22,10" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1D4ED8" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#1D4ED8" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="InstallerSecondaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#E2E8F0" />
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="16,9" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#CBD5E1" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.55" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="InstallerTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="2">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          VerticalAlignment="Center"
+                                          Margin="2,0" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#2563EB" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Background" Value="#F1F5F9" />
+                                <Setter Property="Foreground" Value="#64748B" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
+                            <Border x:Name="Box"
+                                    Width="17"
+                                    Height="17"
+                                    CornerRadius="4"
+                                    Background="#FFFFFF"
+                                    BorderBrush="#94A3B8"
+                                    BorderThickness="1.4"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,9,0">
+                                <Path x:Name="CheckMark"
+                                      Data="M 3,8.5 L 6.5,12 L 13,4.5"
+                                      Stroke="#FFFFFF"
+                                      StrokeThickness="2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      Visibility="Collapsed" />
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#2563EB" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#2563EB" />
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#2563EB" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="22,18,22,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -19,10 +173,10 @@
         </Grid.RowDefinitions>
 
         <!-- Cabeçalho -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,16">
+        <DockPanel Grid.Row="0" Margin="0,0,0,14">
             <Image DockPanel.Dock="Left"
                    Source="pack://application:,,,/AnotacoesInteligente_Setup;component/Assets/icon.png"
-                   Width="52" Height="52"
+                   Width="50" Height="50"
                    RenderOptions.BitmapScalingMode="HighQuality"
                    Margin="0,0,14,0" />
             <StackPanel VerticalAlignment="Center">
@@ -37,117 +191,112 @@
             </StackPanel>
         </DockPanel>
 
-        <!-- Corpo principal -->
+        <!-- Corpo principal com rolagem automática de segurança para escalas DPI elevadas -->
         <Border Grid.Row="1"
                 Background="#FFFFFF"
                 BorderBrush="#CBD5E1"
                 BorderThickness="1"
                 CornerRadius="12"
-                Padding="18">
-            <StackPanel>
-                <!-- Aviso de segurança dos dados -->
-                <Border Background="#ECFDF5"
-                        BorderBrush="#10B981"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="12,9"
-                        Margin="0,0,0,14">
-                    <TextBlock Text="🔒 Seus dados estão protegidos: anotações, pastas, imagens, tarefas e configurações existentes são preservados e migrados com segurança para %LOCALAPPDATA%\DiarioAnotacoes."
-                               FontSize="12"
+                Padding="18,16">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <!-- Aviso de segurança dos dados -->
+                    <Border Background="#ECFDF5"
+                            BorderBrush="#10B981"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12,10"
+                            Margin="0,0,0,16">
+                        <TextBlock FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="#065F46"
+                                   LineHeight="17"
+                                   TextWrapping="Wrap">
+                            <Run Text="🔒 Seus dados estão protegidos: anotações, pastas, imagens, tarefas e configurações existentes são preservados e migrados com segurança para:" /><LineBreak /><Run Text="%LOCALAPPDATA%\DiarioAnotacoes" FontFamily="Consolas" FontWeight="Bold" />
+                        </TextBlock>
+                    </Border>
+
+                    <!-- Pasta de instalação -->
+                    <TextBlock Text="Pasta de instalação do aplicativo:"
+                               FontSize="12.5"
                                FontWeight="SemiBold"
-                               Foreground="#065F46"
-                               TextWrapping="Wrap" />
-                </Border>
+                               Foreground="#334155"
+                               Margin="0,0,0,6" />
+                    <Grid Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TxtInstallDir"
+                                 Grid.Column="0"
+                                 Style="{StaticResource InstallerTextBox}" />
+                        <Button x:Name="BtnBrowse"
+                                Grid.Column="1"
+                                Style="{StaticResource InstallerSecondaryButton}"
+                                Content="Procurar..."
+                                Margin="8,0,0,0"
+                                Click="BtnBrowse_Click" />
+                    </Grid>
 
-                <!-- Pasta de instalação -->
-                <TextBlock Text="Pasta de instalação do aplicativo:"
-                           FontSize="12.5"
-                           FontWeight="SemiBold"
-                           Foreground="#334155"
-                           Margin="0,0,0,6" />
-                <Grid Margin="0,0,0,14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBox x:Name="TxtInstallDir"
-                             Grid.Column="0"
-                             Padding="10,7"
-                             FontSize="12.5"
-                             BorderBrush="#CBD5E1"
-                             BorderThickness="1"
-                             VerticalContentAlignment="Center" />
-                    <Button x:Name="BtnBrowse"
-                            Grid.Column="1"
-                            Content="Procurar..."
-                            Padding="14,7"
-                            Margin="8,0,0,0"
-                            Cursor="Hand"
-                            Background="#E2E8F0"
-                            Foreground="#0F172A"
-                            BorderBrush="#CBD5E1"
-                            Click="BtnBrowse_Click" />
-                </Grid>
+                    <!-- Opções -->
+                    <StackPanel Margin="0,0,0,16">
+                        <CheckBox x:Name="ChkDesktop"
+                                  Content="Criar / atualizar atalho na Área de Trabalho"
+                                  IsChecked="True"
+                                  Margin="0,0,0,8" />
+                        <CheckBox x:Name="ChkStartMenu"
+                                  Content="Criar atalho no Menu Iniciar"
+                                  IsChecked="True"
+                                  Margin="0,0,0,8" />
+                        <CheckBox x:Name="ChkLaunch"
+                                  Content="Abrir Anotações Inteligente automaticamente após concluir"
+                                  IsChecked="True" />
+                    </StackPanel>
 
-                <!-- Opções -->
-                <CheckBox x:Name="ChkDesktop"
-                          Content="Criar / atualizar atalho na Área de Trabalho"
-                          IsChecked="True"
-                          FontSize="12.5"
-                          Margin="0,0,0,6" />
-                <CheckBox x:Name="ChkStartMenu"
-                          Content="Criar atalho no Menu Iniciar"
-                          IsChecked="True"
-                          FontSize="12.5"
-                          Margin="0,0,0,6" />
-                <CheckBox x:Name="ChkLaunch"
-                          Content="Abrir Anotações Inteligente automaticamente após concluir"
-                          IsChecked="True"
-                          FontSize="12.5"
-                          Margin="0,0,0,14" />
-
-                <!-- Progresso -->
-                <TextBlock x:Name="TxtStatus"
-                           Text="Pronto para instalar ou atualizar o Anotações Inteligente."
-                           FontSize="12"
-                           FontWeight="SemiBold"
-                           Foreground="#475569"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,6" />
-                <ProgressBar x:Name="ProgressInstall"
-                             Height="10"
-                             Minimum="0"
-                             Maximum="100"
-                             Value="0"
-                             Foreground="#2563EB"
-                             Background="#E2E8F0"
-                             BorderThickness="0" />
-            </StackPanel>
+                    <!-- Painel de Status e Progresso -->
+                    <Border Background="#F8FAFC"
+                            BorderBrush="#E2E8F0"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12,10">
+                        <StackPanel>
+                            <TextBlock x:Name="TxtStatus"
+                                       Text="Pronto para instalar ou atualizar o Anotações Inteligente."
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="#334155"
+                                       LineHeight="17"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,8" />
+                            <Border CornerRadius="5" ClipToBounds="True" Background="#E2E8F0" Height="10">
+                                <ProgressBar x:Name="ProgressInstall"
+                                             Height="10"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="0"
+                                             Foreground="#2563EB"
+                                             Background="Transparent"
+                                             BorderThickness="0" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
         </Border>
 
         <!-- Botões de ação -->
-        <DockPanel Grid.Row="2" Margin="0,14,0,0" LastChildFill="False">
+        <DockPanel Grid.Row="2" Margin="0,16,0,0" LastChildFill="False">
             <Button x:Name="BtnCancel"
                     DockPanel.Dock="Left"
+                    Style="{StaticResource InstallerSecondaryButton}"
                     Content="Cancelar"
-                    Padding="18,9"
-                    FontSize="13"
-                    Cursor="Hand"
-                    Background="#E2E8F0"
-                    Foreground="#0F172A"
-                    BorderBrush="#CBD5E1"
+                    Padding="20,10"
                     Click="BtnCancel_Click" />
 
             <Button x:Name="BtnInstall"
                     DockPanel.Dock="Right"
+                    Style="{StaticResource InstallerPrimaryButton}"
                     Content="🚀 Instalar / Atualizar Agora"
-                    Padding="22,9"
-                    FontSize="13"
-                    FontWeight="Bold"
-                    Cursor="Hand"
-                    Background="#2563EB"
-                    Foreground="#FFFFFF"
-                    BorderBrush="#2563EB"
                     Click="BtnInstall_Click" />
         </DockPanel>
     </Grid>

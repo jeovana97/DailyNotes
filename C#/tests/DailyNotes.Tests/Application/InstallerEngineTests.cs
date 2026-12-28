@@ -1,12 +1,15 @@
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Windows;
+using System.Windows.Controls;
 using DailyNotes.Installer;
 using FluentAssertions;
 using Xunit;
 
 namespace DailyNotes.Tests.Application;
 
+[Collection(WpfTestCollection.Name)]
 public sealed class InstallerEngineTests : IDisposable
 {
     private readonly string _tempRoot;
@@ -109,6 +112,60 @@ public sealed class InstallerEngineTests : IDisposable
         outcome2.Success.Should().BeTrue();
         outcome2.MigratedLegacyData.Should().BeFalse();
         File.ReadAllText(prodDb).Should().Be("DADOS_NOVOS_V2");
+    }
+
+    [Fact]
+    public void InstallerWindow_DeveExibirStatusEBarraDeProgressoSemRecorteEmTextoCurtoELongo()
+    {
+        Exception? threadEx = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                WpfTestBootstrap.EnsureInitialized();
+
+                var win = new InstallerWindow(@"C:\Program Files\DailyNotes", autoInstall: false);
+                win.SizeToContent.Should().Be(SizeToContent.Height);
+
+                var rootContent = (FrameworkElement)win.Content;
+                var txtStatus = (TextBlock)win.FindName("TxtStatus");
+                var progress = (ProgressBar)win.FindName("ProgressInstall");
+
+                // 1. Estado inicial
+                rootContent.Measure(new Size(584, double.PositiveInfinity));
+                rootContent.Arrange(new Rect(0, 0, 584, rootContent.DesiredSize.Height));
+                rootContent.UpdateLayout();
+
+                txtStatus.ActualHeight.Should().BeGreaterThan(14);
+                progress.ActualHeight.Should().Be(10);
+
+                var statusBottom = txtStatus.TranslatePoint(new Point(0, txtStatus.ActualHeight), rootContent).Y;
+                var progressBottom = progress.TranslatePoint(new Point(0, progress.ActualHeight), rootContent).Y;
+                statusBottom.Should().BeLessThanOrEqualTo(rootContent.ActualHeight);
+                progressBottom.Should().BeLessThanOrEqualTo(rootContent.ActualHeight);
+
+                // 2. Estado concluído com mensagem longa multi-linha
+                txtStatus.Text = "✅ Anotações Inteligente v2.0.0 instalado com sucesso!\nSeus dados e imagens anteriores foram migrados com segurança para:\nC:\\Users\\Usuario\\AppData\\Local\\DiarioAnotacoes";
+                progress.Value = 100;
+
+                rootContent.Measure(new Size(584, double.PositiveInfinity));
+                rootContent.Arrange(new Rect(0, 0, 584, rootContent.DesiredSize.Height));
+                rootContent.UpdateLayout();
+
+                var longProgressBottom = progress.TranslatePoint(new Point(0, progress.ActualHeight), rootContent).Y;
+                longProgressBottom.Should().BeLessThanOrEqualTo(rootContent.ActualHeight);
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        threadEx.Should().BeNull();
     }
 
     private static void AddEntry(ZipArchive archive, string entryName, string content)
